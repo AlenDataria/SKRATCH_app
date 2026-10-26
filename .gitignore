@@ -1,0 +1,24 @@
+# Android Studio / Gradle
+.gradle/
+build/
+/local.properties
+/captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+.idea/
+.kotlin/
+
+# APK e chiavi di firma
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Cookie e credenziali
+cookies.txt
+*.cookies
+
+# Windows
+Thumbs.db
+desktop.ini
