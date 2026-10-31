@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -94,7 +95,7 @@ class MainActivity : ComponentActivity() {
                         bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
                     ) { innerPadding ->
                         // Search stays composed under the mix so its results survive going back.
-                        SearchScreen(onOpen = { mixOf = it }, modifier = Modifier.padding(innerPadding))
+                        SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = it }, modifier = Modifier.padding(innerPadding))
                         mixOf?.let {
                             MixScreen(it, onBack = { mixOf = null }, onPlay = ::play, modifier = Modifier.padding(innerPadding))
                         }
@@ -124,6 +125,19 @@ class MainActivity : ComponentActivity() {
             setMediaItems(songs.map { it.toMediaItem() }, index, 0)
             prepare()
             play()
+        }
+    }
+
+    // Starts the song right away, then queues its mix behind it once loaded (~5 s).
+    private fun playWithMix(song: Song) {
+        play(listOf(song), 0)
+        lifecycleScope.launch {
+            val mix = runCatching { withContext(Dispatchers.IO) { YouTube.mix(applicationContext, song.id) } }.getOrNull() ?: return@launch
+            val player = controller ?: return@launch
+            // Skip if another song was picked meanwhile; the mix starts with the song itself.
+            if (player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == song.id) {
+                player.addMediaItems(mix.dropWhile { it.id == song.id }.map { it.toMediaItem() })
+            }
         }
     }
 }
@@ -266,7 +280,7 @@ private fun PlayerButtons(player: Player, ui: PlayerUi, style: TextStyle = Local
 }
 
 @Composable
-fun SearchScreen(onOpen: (Song) -> Unit, modifier: Modifier = Modifier) {
+fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (Song) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -323,11 +337,20 @@ fun SearchScreen(onOpen: (Song) -> Unit, modifier: Modifier = Modifier) {
             error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
         LazyColumn {
-            items(results, key = { it.id }) {
-                SongRow(it, onClick = {
-                    focusManager.clearFocus()
-                    onOpen(it)
-                })
+            items(results, key = { it.id }) { song ->
+                SongRow(
+                    song,
+                    onClick = {
+                        focusManager.clearFocus()
+                        onPlay(song)
+                    },
+                    trailing = {
+                        TextButton(onClick = {
+                            focusManager.clearFocus()
+                            onOpenMix(song)
+                        }) { Text("Mix") }
+                    },
+                )
             }
         }
     }
@@ -369,7 +392,7 @@ fun MixScreen(song: Song, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit,
 }
 
 @Composable
-fun SongRow(song: Song, onClick: (() -> Unit)? = null) {
+fun SongRow(song: Song, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -383,6 +406,7 @@ fun SongRow(song: Song, onClick: (() -> Unit)? = null) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        trailing?.invoke()
     }
 }
 
