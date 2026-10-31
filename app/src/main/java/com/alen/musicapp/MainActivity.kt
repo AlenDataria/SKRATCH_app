@@ -3,10 +3,12 @@ package com.alen.musicapp
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -23,8 +26,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -53,8 +59,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             Music_appTheme {
+                var mixOf by remember { mutableStateOf<Song?>(null) }
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    SearchScreen(Modifier.padding(innerPadding))
+                    // Search stays composed under the mix so its results survive going back.
+                    SearchScreen(onOpen = { mixOf = it }, modifier = Modifier.padding(innerPadding))
+                    mixOf?.let { MixScreen(it, onBack = { mixOf = null }, modifier = Modifier.padding(innerPadding)) }
                 }
             }
         }
@@ -62,7 +71,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SearchScreen(modifier: Modifier = Modifier) {
+fun SearchScreen(onOpen: (Song) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -113,14 +122,51 @@ fun SearchScreen(modifier: Modifier = Modifier) {
             error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
         LazyColumn {
-            items(results, key = { it.id }) { SongRow(it) }
+            items(results, key = { it.id }) { SongRow(it, onClick = { onOpen(it) }) }
         }
     }
 }
 
 @Composable
-fun SongRow(song: Song) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+fun MixScreen(song: Song, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current.applicationContext
+    var songs by remember { mutableStateOf<List<Song>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    BackHandler(onBack = onBack)
+    LaunchedEffect(song.id) {
+        try {
+            songs = withContext(Dispatchers.IO) { YouTube.mix(context, song.id) }
+        } catch (e: Exception) {
+            error = (e.message ?: e.toString()).take(300)
+        }
+    }
+
+    // Surface is opaque and takes the touches, so the search underneath is hidden and inert.
+    Surface(modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            TextButton(onClick = onBack) { Text("← Indietro") }
+            Text("Mix di: ${song.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            when {
+                error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
+                songs == null -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
+                else -> {
+                    Text("${songs!!.size} brani", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                    LazyColumn {
+                        // Mixes can repeat a song, so the key includes the position.
+                        itemsIndexed(songs!!, key = { i, s -> "$i-${s.id}" }) { _, s -> SongRow(s) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SongRow(song: Song, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Thumbnail(song.thumbnailUrl)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)

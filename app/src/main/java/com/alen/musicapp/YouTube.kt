@@ -26,17 +26,26 @@ object YouTube {
         ready = true
     }
 
-    fun search(context: Context, query: String): List<Song> {
+    fun search(context: Context, query: String) = list(context, "ytsearch20:$query")
+
+    // A song's mix is the playlist RD + its id; no login needed.
+    // A mix runs to ~300 songs and fetching them all takes ~20 s; the first 50 take ~5 s.
+    fun mix(context: Context, videoId: String) =
+        list(context, "https://www.youtube.com/watch?v=$videoId&list=RD$videoId", "-I", ":50")
+
+    private fun list(context: Context, url: String, vararg options: String): List<Song> {
         init(context)
-        val request = YoutubeDLRequest("ytsearch20:$query").apply {
+        val request = YoutubeDLRequest(url).apply {
             addOption("--flat-playlist")
+            addOption("--yes-playlist")
             addOption("-J")
+            options.toList().chunked(2).forEach { (name, value) -> addOption(name, value) }
         }
-        return parseSearch(YoutubeDL.getInstance().execute(request).out)
+        return parseEntries(YoutubeDL.getInstance().execute(request).out)
     }
 }
 
-fun parseSearch(json: String): List<Song> {
+fun parseEntries(json: String): List<Song> {
     val entries = JSONObject(json).optJSONArray("entries") ?: return emptyList()
     return (0 until entries.length()).map { i ->
         val e = entries.getJSONObject(i)
