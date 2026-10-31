@@ -4,6 +4,7 @@ import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 data class Song(
     val id: String,
@@ -32,6 +33,20 @@ object YouTube {
     // A mix runs to ~300 songs and fetching them all takes ~20 s; the first 50 take ~5 s.
     fun mix(context: Context, videoId: String) =
         list(context, "https://www.youtube.com/watch?v=$videoId&list=RD$videoId", "-I", ":50")
+
+    // ExoPlayer reopens the stream on seeks and retries, so each song is looked up once (~3-5 s).
+    // shortcut: YouTube's stream URLs expire after ~6 h, so a song paused that long fails to resume; add an expiry if that bites.
+    private val streamUrls = ConcurrentHashMap<String, String>()
+
+    fun streamUrl(context: Context, videoId: String): String = streamUrls.getOrPut(videoId) {
+        init(context)
+        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
+            addOption("-f", "bestaudio[ext=m4a]/bestaudio")
+            addOption("--no-playlist")
+            addOption("-g")
+        }
+        YoutubeDL.getInstance().execute(request).out.trim().lines().first()
+    }
 
     private fun list(context: Context, url: String, vararg options: String): List<Song> {
         init(context)
