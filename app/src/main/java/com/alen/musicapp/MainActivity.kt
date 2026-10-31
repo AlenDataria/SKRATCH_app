@@ -10,6 +10,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +34,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,20 +53,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.alen.musicapp.ui.theme.Music_appTheme
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -71,15 +87,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             Music_appTheme {
                 var mixOf by remember { mutableStateOf<Song?>(null) }
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    bottomBar = { controller?.let { MiniPlayer(it) } },
-                ) { innerPadding ->
-                    // Search stays composed under the mix so its results survive going back.
-                    SearchScreen(onOpen = { mixOf = it }, modifier = Modifier.padding(innerPadding))
-                    mixOf?.let {
-                        MixScreen(it, onBack = { mixOf = null }, onPlay = ::play, modifier = Modifier.padding(innerPadding))
+                var playerOpen by remember { mutableStateOf(false) }
+                Box {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
+                    ) { innerPadding ->
+                        // Search stays composed under the mix so its results survive going back.
+                        SearchScreen(onOpen = { mixOf = it }, modifier = Modifier.padding(innerPadding))
+                        mixOf?.let {
+                            MixScreen(it, onBack = { mixOf = null }, onPlay = ::play, modifier = Modifier.padding(innerPadding))
+                        }
                     }
+                    controller?.takeIf { playerOpen }?.let { PlayerScreen(it, onClose = { playerOpen = false }) }
                 }
             }
         }
@@ -109,25 +129,35 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class PlayerUi(
+    val videoId: String?,
     val title: String,
     val artist: String,
     val isPlaying: Boolean,
     val loading: Boolean,
     val error: String?,
+    val durationMs: Long,
 ) {
+    val status get() = when {
+        error != null -> "Errore: $error"
+        loading -> "Caricamento…"
+        else -> artist
+    }
+
     companion object {
         fun from(player: Player) = PlayerUi(
+            videoId = player.currentMediaItem?.mediaId,
             title = player.mediaMetadata.title?.toString().orEmpty(),
             artist = player.mediaMetadata.artist?.toString().orEmpty(),
             isPlaying = player.isPlaying,
             loading = player.playbackState == Player.STATE_BUFFERING,
             error = player.playerError?.let { it.cause?.cause?.message ?: it.message },
+            durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0,
         )
     }
 }
 
 @Composable
-fun MiniPlayer(player: Player) {
+private fun rememberPlayerUi(player: Player): PlayerUi {
     var ui by remember(player) { mutableStateOf(PlayerUi.from(player)) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -138,34 +168,100 @@ fun MiniPlayer(player: Player) {
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    if (player.mediaItemCount == 0 && ui.title.isEmpty()) return
+    return ui
+}
+
+@Composable
+fun MiniPlayer(player: Player, onOpen: () -> Unit) {
+    val ui = rememberPlayerUi(player)
+    if (ui.videoId == null) return
 
     Surface(tonalElevation = 3.dp) {
         Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().clickable(onClick = onOpen).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
                 Text(ui.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    when {
-                        ui.error != null -> "Errore: ${ui.error}"
-                        ui.loading -> "Caricamento…"
-                        else -> ui.artist
-                    },
+                    ui.status,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (ui.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(onClick = { player.seekToPrevious() }) { Text("⏮") }
-            TextButton(onClick = {
-                if (ui.error != null) player.prepare()
-                if (player.isPlaying) player.pause() else player.play()
-            }) { Text(if (ui.isPlaying) "⏸" else "▶") }
-            TextButton(onClick = { player.seekToNext() }) { Text("⏭") }
+            PlayerButtons(player, ui)
         }
+    }
+}
+
+@Composable
+fun PlayerScreen(player: Player, onClose: () -> Unit) {
+    val ui = rememberPlayerUi(player)
+    BackHandler(onBack = onClose)
+    var position by remember { mutableLongStateOf(player.currentPosition) }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(player) {
+        while (true) {
+            position = player.currentPosition
+            delay(500)
+        }
+    }
+    val duration = ui.durationMs.toFloat()
+    val shown = dragging ?: position.toFloat().coerceIn(0f, duration)
+
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            TextButton(onClick = onClose, modifier = Modifier.align(Alignment.Start)) { Text("▾ Chiudi") }
+            Spacer(Modifier.weight(1f))
+            ui.videoId?.let { id ->
+                // Square crop of the video frame, like an album cover; maxres is missing on some videos.
+                RemoteImage(
+                    listOf("https://i.ytimg.com/vi/$id/maxresdefault.jpg", "https://i.ytimg.com/vi/$id/hqdefault.jpg"),
+                    Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(ui.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+            Text(
+                ui.status,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (ui.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(16.dp))
+            Slider(
+                value = shown,
+                onValueChange = { dragging = it },
+                onValueChangeFinished = {
+                    dragging?.let { player.seekTo(it.toLong()) }
+                    dragging = null
+                },
+                valueRange = 0f..duration.coerceAtLeast(1f),
+                enabled = duration > 0,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDuration((shown / 1000).toInt()), style = MaterialTheme.typography.bodySmall)
+                Text(formatDuration((duration / 1000).toInt()), style = MaterialTheme.typography.bodySmall)
+            }
+            PlayerButtons(player, ui, style = MaterialTheme.typography.headlineLarge)
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun PlayerButtons(player: Player, ui: PlayerUi, style: TextStyle = LocalTextStyle.current) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { player.seekToPrevious() }) { Text("⏮", style = style) }
+        TextButton(onClick = {
+            if (ui.error != null) player.prepare()
+            if (player.isPlaying) player.pause() else player.play()
+        }) { Text(if (ui.isPlaying) "⏸" else "▶", style = style) }
+        TextButton(onClick = { player.seekToNext() }) { Text("⏭", style = style) }
     }
 }
 
@@ -177,8 +273,10 @@ fun SearchScreen(onOpen: (Song) -> Unit, modifier: Modifier = Modifier) {
     var results by remember { mutableStateOf<List<Song>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
 
     fun search() {
+        focusManager.clearFocus() // hides the keyboard
         if (query.isBlank() || loading) return
         loading = true
         error = null
@@ -195,7 +293,11 @@ fun SearchScreen(onOpen: (Song) -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(
+        modifier.fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } } // tap on empty space closes the keyboard
+            .padding(horizontal = 16.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
@@ -221,7 +323,12 @@ fun SearchScreen(onOpen: (Song) -> Unit, modifier: Modifier = Modifier) {
             error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
         LazyColumn {
-            items(results, key = { it.id }) { SongRow(it, onClick = { onOpen(it) }) }
+            items(results, key = { it.id }) {
+                SongRow(it, onClick = {
+                    focusManager.clearFocus()
+                    onOpen(it)
+                })
+            }
         }
     }
 }
@@ -279,15 +386,21 @@ fun SongRow(song: Song, onClick: (() -> Unit)? = null) {
     }
 }
 
-// shortcut: no cache, thumbnails re-download when scrolled back into view; switch to Coil if lists get long.
 @Composable
-fun Thumbnail(url: String) {
-    val bitmap by produceState<ImageBitmap?>(null, url) {
+fun Thumbnail(url: String) = RemoteImage(listOf(url), Modifier.size(96.dp, 54.dp))
+
+// Shows the first of the urls that loads.
+// shortcut: no cache, images re-download when scrolled back into view; switch to Coil if lists get long.
+@Composable
+fun RemoteImage(urls: List<String>, modifier: Modifier = Modifier) {
+    val bitmap by produceState<ImageBitmap?>(null, urls) {
         value = withContext(Dispatchers.IO) {
-            runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it).asImageBitmap() } }.getOrNull()
+            urls.firstNotNullOfOrNull { url ->
+                runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it).asImageBitmap() } }.getOrNull()
+            }
         }
     }
-    Box(Modifier.size(96.dp, 54.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
         bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
 }
