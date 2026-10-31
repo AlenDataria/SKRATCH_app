@@ -48,7 +48,8 @@ Note:
 
 Ogni tappa parte solo quando la precedente funziona sul telefono.
 
-- [ ] **1. Ricerca.** Una casella di testo e una lista di risultati (titolo, artista, durata, miniatura). Si usa yt-dlp con `ytsearch20:<testo>`. Fatto quando: scrivo il nome di una canzone e vedo i risultati.
+- [x] **1. Ricerca.** Una casella di testo e una lista di risultati (titolo, artista, durata, miniatura). Si usa yt-dlp con `ytsearch20:<testo>`. Fatto quando: scrivo il nome di una canzone e vedo i risultati.
+  - Note: youtubedl-android 0.18.1 (`io.github.junkfood02.youtubedl-android`); yt-dlp si aggiorna da solo alla prima ricerca dopo l'apertura dell'app, che per questo è più lenta. APK solo arm64 (circa 30 MB). Le miniature si scaricano senza cache.
 - [ ] **2. Mix da una canzone.** Toccando un risultato si apre il suo mix (playlist `RD<id>`) con l'elenco dei brani. Fatto quando: il mix mostrato corrisponde a quello che YouTube propone per la stessa canzone. Qui si verifica anche che yt-dlp legga correttamente i mix.
 - [ ] **3. Download.** Pulsante per scaricare una canzone o l'intero mix in audio (m4a/opus) nella cartella Musica, con la barra di avanzamento. Il download continua in background. Fatto quando: i file sono nel telefono e si aprono con un altro lettore.
 - [ ] **4. Player.** Riproduzione dei file scaricati con play/pausa/avanti/indietro, notifica e comandi nella schermata di blocco (Media3). Fatto quando: la musica continua a schermo spento e risponde ai tasti delle cuffie.
