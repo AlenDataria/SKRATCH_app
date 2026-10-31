@@ -76,9 +76,11 @@ fun SearchScreen(modifier: Modifier = Modifier) {
         error = null
         scope.launch {
             try {
-                results = withContext(Dispatchers.IO) { YouTube.search(context, query.trim()) }
+                val found = withContext(Dispatchers.IO) { YouTube.search(context, query.trim()) }
+                // The box may have been cleared while the search was running.
+                if (query.isNotBlank()) results = found
             } catch (e: Exception) {
-                error = (e.message ?: e.toString()).take(300)
+                if (query.isNotBlank()) error = (e.message ?: e.toString()).take(300)
             } finally {
                 loading = false
             }
@@ -89,7 +91,13 @@ fun SearchScreen(modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = {
+                    query = it
+                    if (it.isBlank()) {
+                        results = emptyList()
+                        error = null
+                    }
+                },
                 label = { Text("Cerca una canzone") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -101,7 +109,7 @@ fun SearchScreen(modifier: Modifier = Modifier) {
             }
         }
         when {
-            loading -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
+            loading && query.isNotBlank() -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
             error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
         LazyColumn {

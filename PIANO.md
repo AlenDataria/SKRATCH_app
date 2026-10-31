@@ -55,6 +55,7 @@ Ogni tappa parte solo quando la precedente funziona sul telefono.
 - [ ] **4. Player.** Riproduzione dei file scaricati con play/pausa/avanti/indietro, notifica e comandi nella schermata di blocco (Media3). Fatto quando: la musica continua a schermo spento e risponde ai tasti delle cuffie.
 - [ ] **5. Login e mix personali.** Login con Google in una WebView, salvataggio dei cookie, passaggio dei cookie a yt-dlp, schermata con "Il mio mix" e gli altri mix personali. Fatto quando: vedo nell'app gli stessi mix personali che vedo nella home di YouTube.
 - [ ] **6. Extra.** Ricevere i link dal pulsante Condividi di YouTube, libreria dei mix salvati, pulsante "aggiorna yt-dlp", grafica. Da decidere quando ci arrivo.
+  - Ricerca mentre scrivi: i risultati compaiono e cambiano a ogni lettera. Con yt-dlp (2-5 secondi a ricerca) sarebbe lenta e pesante; da fare passando la ricerca a NewPipeExtractor, oppure mostrando i suggerimenti di YouTube mentre scrivo e cercando solo alla scelta. Decidere dopo la tappa 2, vista la velocità reale dei mix.
 
 ## Rischi e limiti noti
 
