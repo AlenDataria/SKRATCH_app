@@ -30,15 +30,19 @@ Se yt-dlp risulta troppo lento per ricerca e mix (2-5 secondi per ogni chiamata)
 
 Fatto quando: un'app "Ciao mondo" creata su Windows si apre sul mio telefono.
 
-- [ ] Scaricare e installare Android Studio da [developer.android.com/studio](https://developer.android.com/studio), con le opzioni predefinite (scarica anche l'SDK di Android)
-- [ ] Sul telefono: Impostazioni → Info sul telefono → toccare 7 volte "Numero build" per attivare le **Opzioni sviluppatore**
-- [ ] Nelle Opzioni sviluppatore: attivare **Debug USB**
-- [ ] Collegare il telefono al PC con un cavo che trasferisce dati (non solo ricarica) e accettare il messaggio "Consenti debug USB" sul telefono
-- [ ] Se Windows non riconosce il telefono: installare il driver USB del produttore (Samsung, Xiaomi, ecc.)
-- [ ] In Android Studio: New Project → **Empty Activity** (Compose), linguaggio Kotlin
-- [ ] Premere Run (triangolo verde) con il telefono selezionato in alto
+- [x] Scaricare e installare Android Studio da [developer.android.com/studio](https://developer.android.com/studio), con le opzioni predefinite (scarica anche l'SDK di Android)
+- [x] Sul telefono: Impostazioni → Info sul telefono → toccare 7 volte "Numero build" per attivare le **Opzioni sviluppatore**
+- [x] Nelle Opzioni sviluppatore: attivare **Debug USB**
+- [x] Collegare il telefono al PC con un cavo che trasferisce dati (non solo ricarica) e accettare il messaggio "Consenti debug USB" sul telefono
+- [x] Se Windows non riconosce il telefono: installare il driver USB del produttore (Samsung, Xiaomi, ecc.) (non è servito)
+- [x] In Android Studio: New Project → **Empty Activity** (Compose), linguaggio Kotlin
+- [x] Premere Run (triangolo verde) con il telefono selezionato in alto
 
-Da annotare qui: versione di Android del telefono (Impostazioni → Info sul telefono) e marca/modello.
+Telefono: Xiaomi Mi 11i (M2012K11G), Android 14 (API 34). App: package `com.alen.musicapp`, minSdk 24.
+
+Note:
+- Sugli Xiaomi serve anche **Installa tramite USB** nelle Opzioni sviluppatore, e a ogni installazione va confermato l'avviso sul telefono.
+- La prima compilazione dura circa 5 minuti, la sincronizzazione Gradle circa 9.
 
 ## Tappe 1-6
 
