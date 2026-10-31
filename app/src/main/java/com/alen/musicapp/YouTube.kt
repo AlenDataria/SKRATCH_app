@@ -4,6 +4,7 @@ import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 data class Song(
@@ -46,6 +47,19 @@ object YouTube {
             addOption("-g")
         }
         YoutubeDL.getInstance().execute(request).out.trim().lines().first()
+    }
+
+    // Saves the audio as "<title> [<id>].<ext>" in dir; onProgress gets 0..1.
+    fun download(context: Context, videoId: String, dir: File, onProgress: (Float) -> Unit) {
+        init(context)
+        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
+            addOption("-f", "bestaudio[ext=m4a]/bestaudio")
+            addOption("--no-playlist")
+            addOption("--no-part") // the Music folder only accepts audio files, not .part
+            addOption("--no-mtime")
+            addOption("-o", File(dir, "%(title)s [%(id)s].%(ext)s").absolutePath)
+        }
+        YoutubeDL.getInstance().execute(request, null) { percent, _, _ -> onProgress(percent / 100f) }
     }
 
     private fun list(context: Context, url: String, vararg options: String): List<Song> {

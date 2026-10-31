@@ -28,8 +28,10 @@ class PlaybackService : MediaSessionService() {
         // so the next song in a mix is resolved while the current one is still playing.
         val dataSource = ResolvingDataSource.Factory(DefaultDataSource.Factory(this)) { spec ->
             if (spec.uri.scheme != YT_SCHEME) return@Factory spec
+            val id = spec.uri.schemeSpecificPart
+            Downloads.fileFor(id)?.let { return@Factory spec.withUri(it.toUri()) } // downloaded: play offline
             val url = try {
-                YouTube.streamUrl(this, spec.uri.schemeSpecificPart)
+                YouTube.streamUrl(this, id)
             } catch (e: Exception) {
                 throw IOException(e)
             }

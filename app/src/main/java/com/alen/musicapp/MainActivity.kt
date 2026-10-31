@@ -34,16 +34,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -84,20 +89,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Downloads.load(applicationContext)
         enableEdgeToEdge()
         setContent {
             Music_appTheme {
                 var mixOf by remember { mutableStateOf<Song?>(null) }
                 var playerOpen by remember { mutableStateOf(false) }
+                var tab by rememberSaveable { mutableIntStateOf(0) }
                 Box {
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
                     ) { innerPadding ->
-                        // Search stays composed under the mix so its results survive going back.
-                        SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = it }, modifier = Modifier.padding(innerPadding))
-                        mixOf?.let {
-                            MixScreen(it, onBack = { mixOf = null }, onPlay = ::play, modifier = Modifier.padding(innerPadding))
+                        Column(Modifier.padding(innerPadding)) {
+                            PrimaryTabRow(selectedTabIndex = tab) {
+                                Tab(tab == 0, onClick = { tab = 0; mixOf = null }, text = { Text("Cerca") })
+                                Tab(tab == 1, onClick = { tab = 1; mixOf = null }, text = { Text("Download") })
+                            }
+                            Box(Modifier.weight(1f)) {
+                                // Search stays composed under the other screens so its results survive switching.
+                                SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = it })
+                                if (tab == 1) DownloadsScreen(onPlay = ::play)
+                                mixOf?.let { MixScreen(it, onBack = { mixOf = null }, onPlay = ::play) }
+                            }
                         }
                     }
                     controller?.takeIf { playerOpen }?.let { PlayerScreen(it, onClose = { playerOpen = false }) }
@@ -345,6 +359,7 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (Song) -> Unit, modifier: Mo
                         onPlay(song)
                     },
                     trailing = {
+                        DownloadButton(song)
                         TextButton(onClick = {
                             focusManager.clearFocus()
                             onOpenMix(song)
@@ -380,14 +395,65 @@ fun MixScreen(song: Song, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit,
                 songs == null -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
                 else -> {
                     val list = songs!!
-                    Text("${list.size} brani · tocca un brano per ascoltare il mix da lì", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${list.size} brani · tocca un brano per ascoltare il mix da lì",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                        )
+                        TextButton(onClick = { Downloads.enqueue(context, list) }) { Text("⬇ Scarica tutto") }
+                    }
                     LazyColumn {
                         // Mixes can repeat a song, so the key includes the position.
-                        itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s -> SongRow(s, onClick = { onPlay(list, i) }) }
+                        itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s ->
+                            SongRow(s, onClick = { onPlay(list, i) }, trailing = { DownloadButton(s) })
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun DownloadsScreen(onPlay: (List<Song>, Int) -> Unit, modifier: Modifier = Modifier) {
+    val songs by Downloads.songs.collectAsState()
+    val progress by Downloads.progress.collectAsState()
+    val error by Downloads.error.collectAsState()
+
+    Surface(modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            error?.let {
+                Text("Download non riuscito: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
+            }
+            if (progress.isNotEmpty()) {
+                Text("In download: ${progress.size} brani", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                LinearProgressIndicator(progress = { progress.values.average().toFloat() }, modifier = Modifier.fillMaxWidth())
+            }
+            if (songs.isEmpty() && progress.isEmpty()) {
+                Text(
+                    "Nessun brano scaricato. Usa ⬇ nei risultati della ricerca o nei mix.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            }
+            LazyColumn(Modifier.padding(top = 8.dp)) {
+                itemsIndexed(songs, key = { _, s -> s.id }) { i, s -> SongRow(s, onClick = { onPlay(songs, i) }) }
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadButton(song: Song) {
+    val context = LocalContext.current.applicationContext
+    val songs by Downloads.songs.collectAsState()
+    val progress by Downloads.progress.collectAsState()
+    val p = progress[song.id]
+    when {
+        songs.any { it.id == song.id } -> Text("✓", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp))
+        p != null -> CircularProgressIndicator(progress = { p }, strokeWidth = 3.dp, modifier = Modifier.padding(horizontal = 12.dp).size(24.dp))
+        else -> TextButton(onClick = { Downloads.enqueue(context, listOf(song)) }) { Text("⬇") }
     }
 }
 
