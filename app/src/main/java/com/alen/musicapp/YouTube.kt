@@ -28,12 +28,33 @@ object YouTube {
         ready = true
     }
 
-    fun search(context: Context, query: String) = list(context, "ytsearch20:$query")
+    // Search and mixes go through the account when signed in, so they match what YouTube shows the user;
+    // streaming and downloads stay anonymous to keep the account out of the bulk requests.
+    private fun accountCookies(context: Context) = Account.cookieFile(context).takeIf { it.exists() }
 
-    // A song's mix is the playlist RD + its id; no login needed.
+    fun search(context: Context, query: String) = list(context, "ytsearch20:$query", accountCookies(context))
+
     // A mix runs to ~300 songs and fetching them all takes ~20 s; the first 50 take ~5 s.
-    fun mix(context: Context, videoId: String) =
-        list(context, "https://www.youtube.com/watch?v=$videoId&list=RD$videoId", "-I", ":50")
+    // Mixes open from a seed song (watch?v=); "My Mix" comes back generic without the login cookies.
+    fun mix(context: Context, ref: MixRef) = list(
+        context,
+        ref.seedId?.let { "https://www.youtube.com/watch?v=$it&list=${ref.listId}" }
+            ?: "https://www.youtube.com/playlist?list=${ref.listId}",
+        accountCookies(context),
+        "-I", ":50",
+    )
+
+    // The signed-in home page; its mixes are "My Mix" and the ones YouTube picks for the account.
+    fun homeMixes(context: Context): List<MixRef> {
+        init(context)
+        val request = YoutubeDLRequest(":ytrec").apply {
+            addOption("--cookies", Account.cookieFile(context).absolutePath)
+            addOption("--flat-playlist")
+            addOption("-J")
+            addOption("-I", ":60")
+        }
+        return parseHomeMixes(YoutubeDL.getInstance().execute(request).out)
+    }
 
     // ExoPlayer reopens the stream on seeks and retries, so each song is looked up once (~3-5 s).
     // shortcut: YouTube's stream URLs expire after ~6 h, so a song paused that long fails to resume; add an expiry if that bites.
@@ -62,9 +83,10 @@ object YouTube {
         YoutubeDL.getInstance().execute(request, null) { percent, _, _ -> onProgress(percent / 100f) }
     }
 
-    private fun list(context: Context, url: String, vararg options: String): List<Song> {
+    private fun list(context: Context, url: String, cookies: File?, vararg options: String): List<Song> {
         init(context)
         val request = YoutubeDLRequest(url).apply {
+            cookies?.let { addOption("--cookies", it.absolutePath) }
             addOption("--flat-playlist")
             addOption("--yes-playlist")
             addOption("-J")
@@ -87,6 +109,41 @@ fun parseEntries(json: String): List<Song> {
             thumbnailUrl = "https://i.ytimg.com/vi/$id/mqdefault.jpg",
         )
     }
+}
+
+data class MixRef(
+    val title: String,
+    val listId: String,
+    val seedId: String?,
+    val thumbnailUrl: String? = seedId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" },
+) {
+    companion object {
+        // A song's mix is the playlist RD + its id.
+        fun of(song: Song) = MixRef("Mix di: ${song.title}", "RD${song.id}", song.id)
+    }
+}
+
+fun parseHomeMixes(json: String): List<MixRef> {
+    val entries = JSONObject(json).optJSONArray("entries") ?: return emptyList()
+    return (0 until entries.length()).map { entries.getJSONObject(it) }
+        .filter { it.optString("id").startsWith("RD") } // the rest of the home is videos and playlists
+        .map { e ->
+            val id = e.getString("id")
+            // Video ids are 11 characters: RDMM<id> is "My Mix", RD<id> a song's mix.
+            val seed = when {
+                id.length == 15 && id.startsWith("RDMM") -> id.drop(4)
+                id.length == 13 -> id.drop(2)
+                else -> null
+            }
+            MixRef(
+                title = if (id.startsWith("RDMM")) "Il mio mix" else e.text("title"),
+                listId = id,
+                seedId = seed,
+                thumbnailUrl = seed?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+                    ?: e.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url"),
+            )
+        }
+        .sortedByDescending { it.listId.startsWith("RDMM") }
 }
 
 // Android's optString turns a JSON null into the text "null".

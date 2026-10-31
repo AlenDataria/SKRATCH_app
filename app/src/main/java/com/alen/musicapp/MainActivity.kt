@@ -1,8 +1,12 @@
 package com.alen.musicapp
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -69,6 +73,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
@@ -93,7 +98,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             Music_appTheme {
-                var mixOf by remember { mutableStateOf<Song?>(null) }
+                var mixOf by remember { mutableStateOf<MixRef?>(null) }
                 var playerOpen by remember { mutableStateOf(false) }
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 Box {
@@ -105,11 +110,13 @@ class MainActivity : ComponentActivity() {
                             PrimaryTabRow(selectedTabIndex = tab) {
                                 Tab(tab == 0, onClick = { tab = 0; mixOf = null }, text = { Text("Cerca") })
                                 Tab(tab == 1, onClick = { tab = 1; mixOf = null }, text = { Text("Download") })
+                                Tab(tab == 2, onClick = { tab = 2; mixOf = null }, text = { Text("Per te") })
                             }
                             Box(Modifier.weight(1f)) {
                                 // Search stays composed under the other screens so its results survive switching.
-                                SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = it })
+                                SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = MixRef.of(it) })
                                 if (tab == 1) DownloadsScreen(onPlay = ::play)
+                                if (tab == 2) ForYouScreen(onOpenMix = { mixOf = it })
                                 mixOf?.let { MixScreen(it, onBack = { mixOf = null }, onPlay = ::play) }
                             }
                         }
@@ -146,7 +153,7 @@ class MainActivity : ComponentActivity() {
     private fun playWithMix(song: Song) {
         play(listOf(song), 0)
         lifecycleScope.launch {
-            val mix = runCatching { withContext(Dispatchers.IO) { YouTube.mix(applicationContext, song.id) } }.getOrNull() ?: return@launch
+            val mix = runCatching { withContext(Dispatchers.IO) { YouTube.mix(applicationContext, MixRef.of(song)) } }.getOrNull() ?: return@launch
             val player = controller ?: return@launch
             // Skip if another song was picked meanwhile; the mix starts with the song itself.
             if (player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == song.id) {
@@ -372,14 +379,14 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (Song) -> Unit, modifier: Mo
 }
 
 @Composable
-fun MixScreen(song: Song, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit, modifier: Modifier = Modifier) {
+fun MixScreen(mix: MixRef, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
-    var songs by remember { mutableStateOf<List<Song>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var songs by remember(mix) { mutableStateOf<List<Song>?>(null) }
+    var error by remember(mix) { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
-    LaunchedEffect(song.id) {
+    LaunchedEffect(mix) {
         try {
-            songs = withContext(Dispatchers.IO) { YouTube.mix(context, song.id) }
+            songs = withContext(Dispatchers.IO) { YouTube.mix(context, mix) }
         } catch (e: Exception) {
             error = (e.message ?: e.toString()).take(300)
         }
@@ -389,7 +396,7 @@ fun MixScreen(song: Song, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit,
     Surface(modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             TextButton(onClick = onBack) { Text("← Indietro") }
-            Text("Mix di: ${song.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(mix.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             when {
                 error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
                 songs == null -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
@@ -441,6 +448,119 @@ fun DownloadsScreen(onPlay: (List<Song>, Int) -> Unit, modifier: Modifier = Modi
                 itemsIndexed(songs, key = { _, s -> s.id }) { i, s -> SongRow(s, onClick = { onPlay(songs, i) }) }
             }
         }
+    }
+}
+
+// Survives switching tabs, so the home (~5 s) is only fetched again on "Aggiorna".
+private var homeCache: List<MixRef>? = null
+
+@Composable
+fun ForYouScreen(onOpenMix: (MixRef) -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var loggedIn by remember { mutableStateOf(Account.isLoggedIn(context)) }
+    var loggingIn by remember { mutableStateOf(false) }
+    var mixes by remember { mutableStateOf(homeCache) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun refresh() {
+        if (loading) return
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                mixes = withContext(Dispatchers.IO) { YouTube.homeMixes(context) }.also { homeCache = it }
+            } catch (e: Exception) {
+                error = (e.message ?: e.toString()).take(300)
+            } finally {
+                loading = false
+            }
+        }
+    }
+    LaunchedEffect(loggedIn) { if (loggedIn && mixes == null) refresh() }
+
+    Surface(modifier.fillMaxSize()) {
+        if (loggingIn) {
+            LoginScreen(onDone = { loggedIn = true; loggingIn = false }, onCancel = { loggingIn = false })
+            return@Surface
+        }
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            if (loggedIn) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("I tuoi mix", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = ::refresh, enabled = !loading) { Text("Aggiorna") }
+                    TextButton(onClick = {
+                        Account.logout(context)
+                        homeCache = null
+                        mixes = null
+                        loggedIn = false
+                    }) { Text("Esci") }
+                }
+                when {
+                    loading -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
+                    error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
+                    mixes?.isEmpty() == true -> Text(
+                        "Nessun mix trovato. Se dura, prova a uscire e rientrare.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                }
+                LazyColumn {
+                    items(mixes.orEmpty(), key = { it.listId }) { mix ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onOpenMix(mix) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RemoteImage(listOfNotNull(mix.thumbnailUrl), Modifier.size(96.dp, 54.dp))
+                            Text(
+                                mix.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 12.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(16.dp))
+                Text("Accedi con Google per vedere i tuoi mix personali.", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Consiglio: usa un account Google secondario. I dati di accesso restano solo su questo telefono.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                Button(onClick = { loggingIn = true }) { Text("Accedi con Google") }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled") // Google's sign-in page needs JavaScript
+@Composable
+fun LoginScreen(onDone: () -> Unit, onCancel: () -> Unit) {
+    BackHandler(onBack = onCancel)
+    Column {
+        TextButton(onClick = onCancel) { Text("← Annulla") }
+        AndroidView(
+            modifier = Modifier.weight(1f),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    // Google refuses sign-in from pages it recognizes as an in-app WebView by these user-agent markers.
+                    settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            if (Uri.parse(url).host.orEmpty().endsWith("youtube.com") && Account.saveFromWebView(ctx)) onDone()
+                        }
+                    }
+                    loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F")
+                }
+            },
+        )
     }
 }
 
