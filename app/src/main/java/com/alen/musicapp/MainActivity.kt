@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
@@ -101,11 +102,15 @@ class MainActivity : ComponentActivity() {
         Downloads.load(applicationContext)
         Account.load(applicationContext)
         History.load(applicationContext)
+        Playlists.load(applicationContext)
         Home.refresh(applicationContext, lifecycleScope) // ready in Search even if the app opens on the Library
         enableEdgeToEdge()
         setContent {
             Music_appTheme {
                 var mixOf by remember { mutableStateOf<MixRef?>(null) }
+                // Each page keeps its own open playlist: normal ones in the Library, virtual ones in Search.
+                var libraryPlaylist by remember { mutableStateOf<String?>(null) }
+                var searchPlaylist by remember { mutableStateOf<String?>(null) }
                 var playerOpen by remember { mutableStateOf(false) }
                 var loggingIn by remember { mutableStateOf(false) }
                 val pager = rememberPagerState(initialPage = 1) { 3 }
@@ -113,20 +118,28 @@ class MainActivity : ComponentActivity() {
                 // The mix belongs to the Search page: opening one from elsewhere takes you there.
                 fun openMix(mix: MixRef) {
                     mixOf = mix
+                    searchPlaylist = null
                     scope.launch { pager.animateScrollToPage(SEARCH_PAGE) }
                 }
                 val actions = remember {
                     SongActions(playNext = ::playNext, addToQueue = ::addToQueue, openMix = { openMix(MixRef.of(it)) })
                 }
                 val nowPlaying = controller?.let { rememberPlayerUi(it).videoId }
-                CompositionLocalProvider(LocalSongActions provides actions, LocalNowPlaying provides nowPlaying) {
+                val selection = remember { Selection() }
+                // A selection belongs to the page it was made on.
+                LaunchedEffect(pager.currentPage) { selection.clear() }
+                CompositionLocalProvider(
+                    LocalSongActions provides actions,
+                    LocalNowPlaying provides nowPlaying,
+                    LocalSelection provides selection,
+                ) {
                     Box {
                         Scaffold(
                             modifier = Modifier.fillMaxSize(),
                             bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
                         ) { innerPadding ->
                             Column(Modifier.padding(innerPadding)) {
-                                PrimaryTabRow(selectedTabIndex = pager.currentPage) {
+                                if (selection.active) SelectionBar(selection) else PrimaryTabRow(selectedTabIndex = pager.currentPage) {
                                     listOf("Account", "Libreria", "Cerca").forEachIndexed { i, label ->
                                         Tab(pager.currentPage == i, onClick = {
                                             scope.launch { pager.animateScrollToPage(i) }
@@ -137,9 +150,24 @@ class MainActivity : ComponentActivity() {
                                 HorizontalPager(pager, beyondViewportPageCount = 2, modifier = Modifier.weight(1f)) { page ->
                                     when (page) {
                                         0 -> AccountScreen(onLogin = { loggingIn = true })
-                                        1 -> LibraryScreen(onPlay = ::play)
+                                        1 -> Box {
+                                            LibraryScreen(onPlay = ::play, onOpenPlaylist = { libraryPlaylist = it.id })
+                                            libraryPlaylist?.let {
+                                                PlaylistScreen(it, onBack = { libraryPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == LIBRARY_PAGE)
+                                            }
+                                        }
                                         else -> Box {
-                                            SearchScreen(onPlay = ::playWithMix, onOpenMix = ::openMix)
+                                            SearchScreen(
+                                                onPlay = ::playWithMix,
+                                                onOpenMix = ::openMix,
+                                                onOpenPlaylist = {
+                                                    searchPlaylist = it.id
+                                                    mixOf = null
+                                                },
+                                            )
+                                            searchPlaylist?.let {
+                                                PlaylistScreen(it, onBack = { searchPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == SEARCH_PAGE)
+                                            }
                                             mixOf?.let {
                                                 MixScreen(
                                                     it,
@@ -154,6 +182,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        // After the pages in the tree, so back clears the selection before closing a mix or playlist.
+                        BackHandler(enabled = selection.active) { selection.clear() }
                         controller?.takeIf { playerOpen }?.let { PlayerScreen(it, onClose = { playerOpen = false }) }
                         // Above the pager: swiping inside Google's page must not turn the page.
                         if (loggingIn) {
@@ -200,32 +230,40 @@ class MainActivity : ComponentActivity() {
     }
 
     // The queue is the player's numbered list of items; "next" means right after the one playing.
-    private fun playNext(song: Song) = enqueue(song, next = true)
+    // Several songs keep the order they were picked in: for "next" each goes right after the current
+    // one, so they are inserted last first.
+    private fun playNext(songs: List<Song>) = queueSongs(songs, next = true)
 
-    private fun addToQueue(song: Song) = enqueue(song, next = false)
+    private fun addToQueue(songs: List<Song>) = queueSongs(songs, next = false)
 
-    // Like Spotify: "next" goes right after the current song; "queue" goes after the songs already
-    // added by hand, so they play in the order they were added, before the rest of the mix.
-    private fun enqueue(song: Song, next: Boolean) {
+    private fun queueSongs(songs: List<Song>, next: Boolean) {
         val player = controller ?: return
-        if (player.currentMediaItem?.mediaId == song.id) {
+        val todo = songs.distinctBy { it.id }.filter { it.id != player.currentMediaItem?.mediaId }
+        if (todo.isEmpty()) {
             Toast.makeText(this, "È già in riproduzione", Toast.LENGTH_SHORT).show()
             return
         }
         if (player.mediaItemCount == 0) {
-            play(listOf(song), 0) // an empty queue would just sit there
+            play(todo, 0) // an empty queue would just sit there
         } else {
-            // A song is in the queue once: queuing it again moves it instead of adding a copy.
-            // Backwards, so removing one doesn't shift the positions still to check.
-            for (i in player.mediaItemCount - 1 downTo 0) {
-                if (player.getMediaItemAt(i).mediaId == song.id) player.removeMediaItem(i)
-            }
-            var at = player.currentMediaItemIndex + 1
-            if (!next) while (at < player.mediaItemCount && player.getMediaItemAt(at).isQueued) at++
-            // List order is play order: "Casuale" shuffles the list itself, so queued songs still come next.
-            player.addMediaItem(at, song.toMediaItem(queued = true))
+            (if (next) todo.asReversed() else todo).forEach { enqueue(player, it, next) }
         }
-        Toast.makeText(this, if (next) "Riproduco dopo: ${song.title}" else "In coda: ${song.title}", Toast.LENGTH_SHORT).show()
+        val what = if (todo.size == 1) todo[0].title else "${todo.size} brani"
+        Toast.makeText(this, if (next) "Riproduco dopo: $what" else "In coda: $what", Toast.LENGTH_SHORT).show()
+    }
+
+    // Like Spotify: "next" goes right after the current song; "queue" goes after the songs already
+    // added by hand, so they play in the order they were added, before the rest of the mix.
+    private fun enqueue(player: Player, song: Song, next: Boolean) {
+        // A song is in the queue once: queuing it again moves it instead of adding a copy.
+        // Backwards, so removing one doesn't shift the positions still to check.
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (player.getMediaItemAt(i).mediaId == song.id) player.removeMediaItem(i)
+        }
+        var at = player.currentMediaItemIndex + 1
+        if (!next) while (at < player.mediaItemCount && player.getMediaItemAt(at).isQueued) at++
+        // List order is play order: "Casuale" shuffles the list itself, so queued songs still come next.
+        player.addMediaItem(at, song.toMediaItem(queued = true))
     }
 
     // Starts the song right away, then queues its mix behind it once loaded (~5 s).
@@ -242,6 +280,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val LIBRARY_PAGE = 1
 private const val SEARCH_PAGE = 2
 
 private data class PlayerUi(
@@ -315,6 +354,7 @@ fun MiniPlayer(player: Player, onOpen: () -> Unit) {
 @Composable
 fun PlayerScreen(player: Player, onClose: () -> Unit) {
     val ui = rememberPlayerUi(player)
+    val context = LocalContext.current
     BackHandler(onBack = onClose)
     var position by remember { mutableLongStateOf(player.currentPosition) }
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -333,6 +373,10 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth()) {
                 TextButton(onClick = onClose) { Text("▾ Chiudi") }
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = {
+                    shuffleUpcoming(player)
+                    Toast.makeText(context, "Brani successivi mescolati", Toast.LENGTH_SHORT).show()
+                }) { Text("🔀 Mescola") }
                 TextButton(onClick = { queueOpen = true }) { Text("Coda") }
             }
             Spacer(Modifier.weight(1f))
@@ -375,6 +419,16 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
     if (queueOpen) QueueScreen(player, onClose = { queueOpen = false })
 }
 
+// Same rule as "Casuale": the list itself is shuffled, and songs queued by hand stay first.
+private fun shuffleUpcoming(player: Player) {
+    var from = player.currentMediaItemIndex + 1
+    while (from < player.mediaItemCount && player.getMediaItemAt(from).isQueued) from++
+    val rest = (from until player.mediaItemCount).map { player.getMediaItemAt(it) }
+    if (rest.size < 2) return
+    player.removeMediaItems(from, player.mediaItemCount)
+    player.addMediaItems(rest.shuffled())
+}
+
 @Composable
 fun QueueScreen(player: Player, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
@@ -401,7 +455,7 @@ fun QueueScreen(player: Player, onClose: () -> Unit) {
             Text("Coda · ${upcoming.size - 1} brani dopo questo", style = MaterialTheme.typography.titleMedium)
             LazyColumn {
                 itemsIndexed(upcoming, key = { _, (i, item) -> "$i-${item.mediaId}" }) { pos, (i, item) ->
-                    SongRow(item.toSong(), onClick = { player.seekTo(i, 0) }, trailing = {
+                    SongRow(item.toSong(), onClick = { player.seekTo(i, 0) }, selectable = false, trailing = {
                         if (pos > 0) { // the song playing stays put
                             SmallAction("↑", enabled = pos > 1) { player.moveMediaItem(i, i - 1) }
                             SmallAction("↓", enabled = i < player.mediaItemCount - 1) { player.moveMediaItem(i, i + 1) }
@@ -438,7 +492,7 @@ private fun PlayerButtons(player: Player, ui: PlayerUi, style: TextStyle = Local
 }
 
 @Composable
-fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, modifier: Modifier = Modifier) {
+fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlaylist: (Playlist) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -451,6 +505,8 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, modifier: 
     val mixesLoading by Home.loading.collectAsState()
     val mixesError by Home.error.collectAsState()
     val history by History.songs.collectAsState()
+    val playlists by Playlists.all.collectAsState()
+    var creatingPlaylist by remember { mutableStateOf(false) }
 
     fun search() {
         focusManager.clearFocus() // hides the keyboard
@@ -519,6 +575,10 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, modifier: 
                         )
                     }
                 }
+                playlistSection("Playlist virtuali", playlists.filter { it.virtual }, onNew = { creatingPlaylist = true }, onOpen = {
+                    focusManager.clearFocus()
+                    onOpenPlaylist(it)
+                })
                 item {
                     if (loggedIn) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
@@ -565,6 +625,13 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, modifier: 
                 }
             }
         }
+    }
+    if (creatingPlaylist) {
+        NameDialog(
+            "Nuova playlist virtuale",
+            onConfirm = { onOpenPlaylist(Playlists.create(context, it, virtual = true)) },
+            onDismiss = { creatingPlaylist = false },
+        )
     }
 }
 
@@ -663,9 +730,24 @@ fun DownloadButton(song: Song) {
 }
 
 @Composable
-fun SongRow(song: Song, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+fun SongRow(
+    song: Song,
+    onClick: (() -> Unit)? = null,
+    selectable: Boolean = true,
+    selectionExtra: List<MenuEntry> = emptyList(),
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val selection = LocalSelection.current
+    val selected = selectable && selection.isSelected(song)
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth()
+            // Long press starts selecting; while selecting, a tap adds or removes instead of playing.
+            .combinedClickable(
+                onClick = { if (selection.active && selectable) selection.toggle(song) else onClick?.invoke() },
+                onLongClick = if (selectable) { { selection.start(song, selectionExtra) } } else null,
+            )
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val playing = LocalNowPlaying.current == song.id
@@ -685,7 +767,9 @@ fun SongRow(song: Song, onClick: (() -> Unit)? = null, trailing: (@Composable ()
                 color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        trailing?.invoke()
+        // While selecting, actions live in the bar on top; per-row menus would compete with it.
+        if (selected) Text("✓", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp))
+        else if (!selection.active || !selectable) trailing?.invoke()
     }
 }
 
