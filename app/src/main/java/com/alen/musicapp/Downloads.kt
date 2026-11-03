@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 
 object Downloads {
@@ -41,9 +40,8 @@ object Downloads {
         loaded = true
         val file = indexFile(context)
         if (!file.exists()) return
-        val array = JSONArray(file.readText())
         // Drops songs whose file was deleted from outside the app.
-        _songs.value = (0 until array.length()).map { array.getJSONObject(it).toSong() }.filter { fileFor(it.id) != null }
+        _songs.value = JSONArray(file.readText()).toSongs().filter { fileFor(it.id) != null }
     }
 
     fun fileFor(videoId: String): File? = dir.listFiles()?.firstOrNull { it.name.contains("[$videoId].") }
@@ -87,22 +85,18 @@ object Downloads {
         }
     }
 
+    @Synchronized
+    fun delete(context: Context, song: Song) {
+        fileFor(song.id)?.let { file ->
+            file.delete()
+            // Scanning a path that no longer exists drops it from MediaStore, so other players forget it too.
+            MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+        }
+        _songs.update { list -> list.filter { it.id != song.id } }
+        save(context)
+    }
+
     private fun save(context: Context) {
-        indexFile(context).writeText(JSONArray(_songs.value.map { it.toJson() }).toString())
+        indexFile(context).writeText(_songs.value.toJsonArray().toString())
     }
 }
-
-private fun Song.toJson() = JSONObject()
-    .put("id", id)
-    .put("title", title)
-    .put("artist", artist)
-    .put("duration", durationSeconds ?: JSONObject.NULL)
-    .put("thumbnail", thumbnailUrl)
-
-private fun JSONObject.toSong() = Song(
-    id = getString("id"),
-    title = getString("title"),
-    artist = getString("artist"),
-    durationSeconds = if (isNull("duration")) null else getInt("duration"),
-    thumbnailUrl = getString("thumbnail"),
-)

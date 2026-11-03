@@ -3,6 +3,7 @@ package com.alen.musicapp
 import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -145,6 +146,26 @@ fun parseHomeMixes(json: String): List<MixRef> {
         }
         .sortedByDescending { it.listId.startsWith("RDMM") }
 }
+
+// How songs are saved in the app's JSON files (downloads, history, playlists).
+fun Song.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("title", title)
+    .put("artist", artist)
+    .put("duration", durationSeconds ?: JSONObject.NULL)
+    .put("thumbnail", thumbnailUrl)
+
+fun JSONObject.toSong() = Song(
+    id = getString("id"),
+    title = getString("title"),
+    artist = getString("artist"),
+    durationSeconds = if (isNull("duration")) null else getInt("duration"),
+    thumbnailUrl = getString("thumbnail"),
+)
+
+fun List<Song>.toJsonArray() = JSONArray(map { it.toJson() })
+
+fun JSONArray.toSongs() = (0 until length()).map { getJSONObject(it).toSong() }
 
 // Android's optString turns a JSON null into the text "null".
 private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)

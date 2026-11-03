@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -32,13 +33,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -48,11 +50,11 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -95,33 +97,62 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Downloads.load(applicationContext)
+        Account.load(applicationContext)
+        History.load(applicationContext)
+        Home.refresh(applicationContext, lifecycleScope) // ready in Search even if the app opens on the Library
         enableEdgeToEdge()
         setContent {
             Music_appTheme {
                 var mixOf by remember { mutableStateOf<MixRef?>(null) }
                 var playerOpen by remember { mutableStateOf(false) }
-                var tab by rememberSaveable { mutableIntStateOf(0) }
-                Box {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
-                    ) { innerPadding ->
-                        Column(Modifier.padding(innerPadding)) {
-                            PrimaryTabRow(selectedTabIndex = tab) {
-                                Tab(tab == 0, onClick = { tab = 0; mixOf = null }, text = { Text("Cerca") })
-                                Tab(tab == 1, onClick = { tab = 1; mixOf = null }, text = { Text("Download") })
-                                Tab(tab == 2, onClick = { tab = 2; mixOf = null }, text = { Text("Per te") })
+                var loggingIn by remember { mutableStateOf(false) }
+                val pager = rememberPagerState(initialPage = 1) { 3 }
+                val scope = rememberCoroutineScope()
+                val actions = remember {
+                    SongActions(playNext = ::playNext, addToQueue = ::addToQueue, openMix = { mixOf = MixRef.of(it) })
+                }
+                CompositionLocalProvider(LocalSongActions provides actions) {
+                    Box {
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
+                        ) { innerPadding ->
+                            Column(Modifier.padding(innerPadding)) {
+                                PrimaryTabRow(selectedTabIndex = pager.currentPage) {
+                                    listOf("Account", "Libreria", "Cerca").forEachIndexed { i, label ->
+                                        Tab(pager.currentPage == i, onClick = {
+                                            mixOf = null
+                                            scope.launch { pager.animateScrollToPage(i) }
+                                        }, text = { Text(label) })
+                                    }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    // All three pages stay composed, so search results survive swiping away and back.
+                                    HorizontalPager(pager, beyondViewportPageCount = 2) { page ->
+                                        when (page) {
+                                            0 -> AccountScreen(onLogin = { loggingIn = true })
+                                            1 -> LibraryScreen(onPlay = ::play)
+                                            else -> SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = it })
+                                        }
+                                    }
+                                    mixOf?.let { MixScreen(it, onBack = { mixOf = null }, onPlay = ::play) }
+                                }
                             }
-                            Box(Modifier.weight(1f)) {
-                                // Search stays composed under the other screens so its results survive switching.
-                                SearchScreen(onPlay = ::playWithMix, onOpenMix = { mixOf = MixRef.of(it) })
-                                if (tab == 1) DownloadsScreen(onPlay = ::play)
-                                if (tab == 2) ForYouScreen(onOpenMix = { mixOf = it })
-                                mixOf?.let { MixScreen(it, onBack = { mixOf = null }, onPlay = ::play) }
+                        }
+                        controller?.takeIf { playerOpen }?.let { PlayerScreen(it, onClose = { playerOpen = false }) }
+                        // Above the pager: swiping inside Google's page must not turn the page.
+                        if (loggingIn) {
+                            Surface(Modifier.fillMaxSize().systemBarsPadding()) {
+                                LoginScreen(
+                                    onDone = {
+                                        loggingIn = false
+                                        Home.refresh(applicationContext, lifecycleScope)
+                                    },
+                                    onCancel = { loggingIn = false },
+                                )
                             }
                         }
                     }
-                    controller?.takeIf { playerOpen }?.let { PlayerScreen(it, onClose = { playerOpen = false }) }
                 }
             }
         }
@@ -147,6 +178,21 @@ class MainActivity : ComponentActivity() {
             prepare()
             play()
         }
+    }
+
+    // The queue is the player's numbered list of items; "next" means right after the one playing.
+    private fun playNext(song: Song) = enqueue(song, next = true)
+
+    private fun addToQueue(song: Song) = enqueue(song, next = false)
+
+    private fun enqueue(song: Song, next: Boolean) {
+        val player = controller ?: return
+        when {
+            player.mediaItemCount == 0 -> play(listOf(song), 0) // an empty queue would just sit there
+            next -> player.addMediaItem(player.currentMediaItemIndex + 1, song.toMediaItem())
+            else -> player.addMediaItem(song.toMediaItem())
+        }
+        Toast.makeText(this, if (next) "Riproduco dopo: ${song.title}" else "In coda: ${song.title}", Toast.LENGTH_SHORT).show()
     }
 
     // Starts the song right away, then queues its mix behind it once loaded (~5 s).
@@ -301,7 +347,7 @@ private fun PlayerButtons(player: Player, ui: PlayerUi, style: TextStyle = Local
 }
 
 @Composable
-fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (Song) -> Unit, modifier: Modifier = Modifier) {
+fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -309,6 +355,11 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (Song) -> Unit, modifier: Mo
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
+    val loggedIn by Account.loggedIn.collectAsState()
+    val mixes by Home.mixes.collectAsState()
+    val mixesLoading by Home.loading.collectAsState()
+    val mixesError by Home.error.collectAsState()
+    val history by History.songs.collectAsState()
 
     fun search() {
         focusManager.clearFocus() // hides the keyboard
@@ -358,23 +409,79 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (Song) -> Unit, modifier: Mo
             error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
         LazyColumn {
-            items(results, key = { it.id }) { song ->
-                SongRow(
-                    song,
-                    onClick = {
-                        focusManager.clearFocus()
-                        onPlay(song)
-                    },
-                    trailing = {
-                        DownloadButton(song)
-                        TextButton(onClick = {
+            if (query.isBlank()) {
+                // Empty box: what to listen to without searching.
+                if (history.isNotEmpty()) {
+                    item { Text("Ascoltati di recente", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp)) }
+                    // "h-" keeps keys unique: the same song can also be in the mixes below.
+                    items(history.take(20), key = { "h-${it.id}" }) { song ->
+                        SongRow(
+                            song,
+                            onClick = {
+                                focusManager.clearFocus()
+                                onPlay(song)
+                            },
+                            trailing = {
+                                DownloadButton(song)
+                                SongMenu(song)
+                            },
+                        )
+                    }
+                }
+                item {
+                    if (loggedIn) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            Text("Mix per te", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { Home.refresh(context, scope) }, enabled = !mixesLoading) { Text("Aggiorna") }
+                        }
+                    }
+                    val hint = when {
+                        !loggedIn -> "Accedi dalla pagina Account (scorri a sinistra) per vedere i mix per te."
+                        mixesError != null -> "Errore: $mixesError"
+                        mixes?.isEmpty() == true -> "Nessun mix trovato. Se dura, esci e rientra dalla pagina Account."
+                        else -> null
+                    }
+                    if (mixesLoading) CircularProgressIndicator(Modifier.padding(16.dp))
+                    hint?.let {
+                        Text(
+                            it,
+                            color = if (mixesError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                }
+                if (loggedIn) {
+                    items(mixes.orEmpty(), key = { it.listId }) { mix ->
+                        MixRow(mix, onClick = {
                             focusManager.clearFocus()
-                            onOpenMix(song)
-                        }) { Text("Mix") }
-                    },
-                )
+                            onOpenMix(mix)
+                        })
+                    }
+                }
+            } else {
+                items(results, key = { it.id }) { song ->
+                    SongRow(
+                        song,
+                        onClick = {
+                            focusManager.clearFocus()
+                            onPlay(song)
+                        },
+                        trailing = {
+                            DownloadButton(song)
+                            SongMenu(song)
+                        },
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+fun MixRow(mix: MixRef, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RemoteImage(listOfNotNull(mix.thumbnailUrl), Modifier.size(96.dp, 54.dp))
+        Text(mix.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
     }
 }
 
@@ -413,126 +520,13 @@ fun MixScreen(mix: MixRef, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit
                     LazyColumn {
                         // Mixes can repeat a song, so the key includes the position.
                         itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                            SongRow(s, onClick = { onPlay(list, i) }, trailing = { DownloadButton(s) })
+                            SongRow(s, onClick = { onPlay(list, i) }, trailing = {
+                                DownloadButton(s)
+                                SongMenu(s)
+                            })
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun DownloadsScreen(onPlay: (List<Song>, Int) -> Unit, modifier: Modifier = Modifier) {
-    val songs by Downloads.songs.collectAsState()
-    val progress by Downloads.progress.collectAsState()
-    val error by Downloads.error.collectAsState()
-
-    Surface(modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            error?.let {
-                Text("Download non riuscito: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
-            }
-            if (progress.isNotEmpty()) {
-                Text("In download: ${progress.size} brani", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                LinearProgressIndicator(progress = { progress.values.average().toFloat() }, modifier = Modifier.fillMaxWidth())
-            }
-            if (songs.isEmpty() && progress.isEmpty()) {
-                Text(
-                    "Nessun brano scaricato. Usa ⬇ nei risultati della ricerca o nei mix.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp),
-                )
-            }
-            LazyColumn(Modifier.padding(top = 8.dp)) {
-                itemsIndexed(songs, key = { _, s -> s.id }) { i, s -> SongRow(s, onClick = { onPlay(songs, i) }) }
-            }
-        }
-    }
-}
-
-// Survives switching tabs, so the home (~5 s) is only fetched again on "Aggiorna".
-private var homeCache: List<MixRef>? = null
-
-@Composable
-fun ForYouScreen(onOpenMix: (MixRef) -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    var loggedIn by remember { mutableStateOf(Account.isLoggedIn(context)) }
-    var loggingIn by remember { mutableStateOf(false) }
-    var mixes by remember { mutableStateOf(homeCache) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    fun refresh() {
-        if (loading) return
-        loading = true
-        error = null
-        scope.launch {
-            try {
-                mixes = withContext(Dispatchers.IO) { YouTube.homeMixes(context) }.also { homeCache = it }
-            } catch (e: Exception) {
-                error = (e.message ?: e.toString()).take(300)
-            } finally {
-                loading = false
-            }
-        }
-    }
-    LaunchedEffect(loggedIn) { if (loggedIn && mixes == null) refresh() }
-
-    Surface(modifier.fillMaxSize()) {
-        if (loggingIn) {
-            LoginScreen(onDone = { loggedIn = true; loggingIn = false }, onCancel = { loggingIn = false })
-            return@Surface
-        }
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            if (loggedIn) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("I tuoi mix", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = ::refresh, enabled = !loading) { Text("Aggiorna") }
-                    TextButton(onClick = {
-                        Account.logout(context)
-                        homeCache = null
-                        mixes = null
-                        loggedIn = false
-                    }) { Text("Esci") }
-                }
-                when {
-                    loading -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
-                    error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
-                    mixes?.isEmpty() == true -> Text(
-                        "Nessun mix trovato. Se dura, prova a uscire e rientrare.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp),
-                    )
-                }
-                LazyColumn {
-                    items(mixes.orEmpty(), key = { it.listId }) { mix ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { onOpenMix(mix) }.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RemoteImage(listOfNotNull(mix.thumbnailUrl), Modifier.size(96.dp, 54.dp))
-                            Text(
-                                mix.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 12.dp),
-                            )
-                        }
-                    }
-                }
-            } else {
-                Spacer(Modifier.height(16.dp))
-                Text("Accedi con Google per vedere i tuoi mix personali.", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Consiglio: usa un account Google secondario. I dati di accesso restano solo su questo telefono.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-                Button(onClick = { loggingIn = true }) { Text("Accedi con Google") }
             }
         }
     }

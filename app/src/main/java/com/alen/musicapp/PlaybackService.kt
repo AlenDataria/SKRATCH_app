@@ -6,6 +6,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -45,6 +46,13 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
             .build()
+        // Recorded here rather than in the app's screen, which is gone while a mix plays on with the screen off.
+        History.load(this)
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.let { History.record(this@PlaybackService, it.toSong()) }
+            }
+        })
         session = MediaSession.Builder(this, player).setCallback(object : MediaSession.Callback {
             // Items arriving from the app may lose their URI on the way in; rebuild it from the id.
             override fun onAddMediaItems(
@@ -71,6 +79,7 @@ class PlaybackService : MediaSessionService() {
 
 private const val YT_SCHEME = "yt"
 
+@OptIn(UnstableApi::class)
 fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     .setMediaId(id)
     .setUri("$YT_SCHEME:$id")
@@ -79,6 +88,17 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setArtworkUri(thumbnailUrl.toUri())
+            .setDurationMs(durationSeconds?.times(1000L))
             .build()
     )
     .build()
+
+// The way back, for songs the player reports (history).
+@OptIn(UnstableApi::class)
+fun MediaItem.toSong() = Song(
+    id = mediaId,
+    title = mediaMetadata.title?.toString().orEmpty(),
+    artist = mediaMetadata.artist?.toString().orEmpty(),
+    durationSeconds = mediaMetadata.durationMs?.let { (it / 1000).toInt() },
+    thumbnailUrl = mediaMetadata.artworkUri?.toString() ?: "https://i.ytimg.com/vi/$mediaId/mqdefault.jpg",
+)
