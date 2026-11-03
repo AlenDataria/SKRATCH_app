@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,9 @@ class SongActions(
 )
 
 val LocalSongActions = staticCompositionLocalOf<SongActions> { error("SongActions not provided") }
+
+/** Id of the song the player is on, so every list can highlight it. */
+val LocalNowPlaying = compositionLocalOf<String?> { null }
 
 /** A menu entry specific to one screen, e.g. "Rimuovi dalla playlist". */
 class MenuEntry(val label: String, val onClick: () -> Unit)

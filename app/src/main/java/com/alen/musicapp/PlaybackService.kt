@@ -2,6 +2,7 @@ package com.alen.musicapp
 
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
+import androidx.core.os.bundleOf
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -79,8 +80,11 @@ class PlaybackService : MediaSessionService() {
 
 private const val YT_SCHEME = "yt"
 
+private const val QUEUED = "queued"
+
+/** queued = added by hand with "Riproduci dopo" / "Aggiungi in coda"; the mark rides in the item's extras. */
 @OptIn(UnstableApi::class)
-fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
+fun Song.toMediaItem(queued: Boolean = false): MediaItem = MediaItem.Builder()
     .setMediaId(id)
     .setUri("$YT_SCHEME:$id")
     .setMediaMetadata(
@@ -89,9 +93,12 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
             .setArtist(artist)
             .setArtworkUri(thumbnailUrl.toUri())
             .setDurationMs(durationSeconds?.times(1000L))
+            .setExtras(if (queued) bundleOf(QUEUED to true) else null)
             .build()
     )
     .build()
+
+val MediaItem.isQueued get() = mediaMetadata.extras?.getBoolean(QUEUED) == true
 
 // The way back, for songs the player reports (history).
 @OptIn(UnstableApi::class)
