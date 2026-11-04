@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
                 fun openMix(mix: MixRef) {
                     mixOf = mix
                     searchPlaylist = null
+                    playerOpen = false // the player's ⋮ menu can open a mix, which would stay hidden behind it
                     scope.launch { pager.animateScrollToPage(SEARCH_PAGE) }
                 }
                 // Same for an artist; their albums then open as mixes on top of it.
@@ -425,6 +426,8 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
         Column(Modifier.systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth()) {
                 IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_keyboard_arrow_down), "Chiudi il player") }
+                Spacer(Modifier.weight(1f))
+                player.currentMediaItem?.let { SongMenu(it.toSong()) }
             }
             Spacer(Modifier.weight(1f))
             ui.videoId?.let { id ->
@@ -543,12 +546,14 @@ fun QueueScreen(player: Player, onClose: () -> Unit) {
             Text("Coda · ${upcoming.size - 1} brani dopo questo", style = MaterialTheme.typography.titleMedium)
             LazyColumn {
                 itemsIndexed(upcoming, key = { _, (i, item) -> "$i-${item.mediaId}" }) { pos, (i, item) ->
-                    SongRow(item.toSong(), onClick = { player.seekTo(i, 0) }, selectable = false, trailing = {
+                    val song = item.toSong()
+                    SongRow(song, onClick = { player.seekTo(i, 0) }, selectable = false, trailing = {
                         if (pos > 0) { // the song playing stays put
                             SmallAction(R.drawable.ic_arrow_upward, "Sposta su", enabled = pos > 1) { player.moveMediaItem(i, i - 1) }
                             SmallAction(R.drawable.ic_arrow_downward, "Sposta giù", enabled = i < player.mediaItemCount - 1) { player.moveMediaItem(i, i + 1) }
-                            SmallAction(R.drawable.ic_close, "Togli dalla coda") { player.removeMediaItem(i) }
                         }
+                        // "Togli dalla coda" lives in the menu: a third button beside it left the title too little room.
+                        SongMenu(song, extra = if (pos > 0) listOf(MenuEntry("Togli dalla coda") { player.removeMediaItem(i) }) else emptyList())
                     })
                 }
             }
@@ -556,7 +561,7 @@ fun QueueScreen(player: Player, onClose: () -> Unit) {
     }
 }
 
-// Narrower than an IconButton (40 dp instead of 48), so three fit beside a song title.
+// Narrower than an IconButton (40 dp instead of 48), so they fit beside a song title.
 @Composable
 private fun SmallAction(@DrawableRes icon: Int, description: String, enabled: Boolean = true, onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
