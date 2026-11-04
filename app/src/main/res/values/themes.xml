@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.Music_app" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Dark from the first frame, so opening the app doesn't flash white before Compose draws. -->
+    <style name="Theme.Music_app" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/skratch_black</item>
+    </style>
 </resources>

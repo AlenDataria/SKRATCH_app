@@ -93,12 +93,16 @@ fun Song.toMediaItem(queued: Boolean = false): MediaItem = MediaItem.Builder()
             .setArtist(artist)
             .setArtworkUri(thumbnailUrl.toUri())
             .setDurationMs(durationSeconds?.times(1000L))
-            .setExtras(if (queued) bundleOf(QUEUED to true) else null)
+            .setExtras(bundleOf(QUEUED to queued, CHANNEL to channelId))
             .build()
     )
     .build()
 
 val MediaItem.isQueued get() = mediaMetadata.extras?.getBoolean(QUEUED) == true
+
+private const val CHANNEL = "channel"
+
+val MediaItem.channelId: String? get() = mediaMetadata.extras?.getString(CHANNEL)
 
 // The way back, for songs the player reports (history).
 @OptIn(UnstableApi::class)
@@ -108,4 +112,5 @@ fun MediaItem.toSong() = Song(
     artist = mediaMetadata.artist?.toString().orEmpty(),
     durationSeconds = mediaMetadata.durationMs?.let { (it / 1000).toInt() },
     thumbnailUrl = mediaMetadata.artworkUri?.toString() ?: "https://i.ytimg.com/vi/$mediaId/mqdefault.jpg",
+    channelId = channelId,
 )

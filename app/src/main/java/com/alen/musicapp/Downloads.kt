@@ -1,9 +1,14 @@
 package com.alen.musicapp
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +47,13 @@ object Downloads {
         if (!file.exists()) return
         // Drops songs whose file was deleted from outside the app.
         _songs.value = JSONArray(file.readText()).toSongs().filter { fileFor(it.id) != null }
+    }
+
+    /** Once the audio permission is granted, songs hidden because their files weren't visible come back. */
+    @Synchronized
+    fun reload(context: Context) {
+        loaded = false
+        load(context)
     }
 
     fun fileFor(videoId: String): File? = dir.listFiles()?.firstOrNull { it.name.contains("[$videoId].") }
@@ -85,16 +97,55 @@ object Downloads {
         }
     }
 
+    /** Songs whose files only Android may delete, with the dialog asking the user; MainActivity shows it. */
+    class DeleteRequest(val songs: List<Song>, val sender: IntentSender)
+
+    private val _deleteRequest = MutableStateFlow<DeleteRequest?>(null)
+    val deleteRequest: StateFlow<DeleteRequest?> = _deleteRequest.asStateFlow()
+
     @Synchronized
-    fun delete(context: Context, song: Song) {
-        fileFor(song.id)?.let { file ->
-            file.delete()
+    fun delete(context: Context, songs: List<Song>) {
+        val blocked = mutableListOf<Pair<Song, Uri>>()
+        for (song in songs) {
+            val file = fileFor(song.id)
+            // Files from before a reinstall belong to the old install: the app can read them but not delete them,
+            // so they go to Android, which deletes them once the user says yes.
+            if (file != null && !file.delete()) {
+                val uri = mediaUri(context, file)
+                if (uri != null && Build.VERSION.SDK_INT >= 30) blocked += song to uri
+                else _error.value = "${song.title}: non posso eliminarlo, cancellalo dall'app File (Musica/Music_app)"
+                continue
+            }
             // Scanning a path that no longer exists drops it from MediaStore, so other players forget it too.
-            MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+            file?.let { MediaScannerConnection.scanFile(context, arrayOf(it.path), null, null) }
+            forget(context, song)
         }
+        if (blocked.isNotEmpty() && Build.VERSION.SDK_INT >= 30) {
+            val sender = MediaStore.createDeleteRequest(context.contentResolver, blocked.map { it.second }).intentSender
+            _deleteRequest.value = DeleteRequest(blocked.map { it.first }, sender)
+        }
+    }
+
+    /** Android's dialog was answered; on yes it has already deleted the files. */
+    @Synchronized
+    fun deleteAnswered(context: Context, deleted: Boolean) {
+        val request = _deleteRequest.value ?: return
+        _deleteRequest.value = null
+        if (deleted) request.songs.forEach { forget(context, it) }
+    }
+
+    private fun forget(context: Context, song: Song) {
         _songs.update { list -> list.filter { it.id != song.id } }
         save(context)
     }
+
+    private fun mediaUri(context: Context, file: File): Uri? = context.contentResolver.query(
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Audio.Media._ID),
+        "${MediaStore.Audio.Media.DATA} = ?",
+        arrayOf(file.absolutePath),
+        null,
+    )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, c.getLong(0)) else null }
 
     private fun save(context: Context) {
         indexFile(context).writeText(_songs.value.toJsonArray().toString())

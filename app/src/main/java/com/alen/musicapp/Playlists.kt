@@ -13,7 +13,7 @@ import java.util.UUID
  * A playlist made in the app. Normal ones live in the Library and download every song added, so they
  * play offline; virtual ones live in Search and stream. That is the only difference, hence one flag.
  */
-data class Playlist(val id: String, val name: String, val virtual: Boolean, val songs: List<Song>)
+data class Playlist(val id: String, val name: String, val virtual: Boolean, val songs: List<Song>, val label: VhsStyle)
 
 object Playlists {
     private val _all = MutableStateFlow<List<Playlist>>(emptyList())
@@ -32,13 +32,16 @@ object Playlists {
         val array = JSONArray(file.readText())
         _all.value = (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
-            Playlist(o.getString("id"), o.getString("name"), o.getBoolean("virtual"), o.getJSONArray("songs").toSongs())
+            // Playlists saved before labels existed get a style picked from their id, so it stays the same.
+            val label = VhsStyle.named(o.optString("label"))
+                ?: VhsStyle.entries[Math.floorMod(o.getString("id").hashCode(), VhsStyle.entries.size)]
+            Playlist(o.getString("id"), o.getString("name"), o.getBoolean("virtual"), o.getJSONArray("songs").toSongs(), label)
         }
     }
 
     @Synchronized
     fun create(context: Context, name: String, virtual: Boolean): Playlist {
-        val playlist = Playlist(UUID.randomUUID().toString(), name.trim(), virtual, emptyList())
+        val playlist = Playlist(UUID.randomUUID().toString(), name.trim(), virtual, emptyList(), VhsStyle.entries.random())
         change(context) { it + playlist }
         return playlist
     }
@@ -46,6 +49,11 @@ object Playlists {
     @Synchronized
     fun rename(context: Context, id: String, name: String) = change(context) { list ->
         list.map { if (it.id == id) it.copy(name = name.trim()) else it }
+    }
+
+    @Synchronized
+    fun setLabel(context: Context, id: String, label: VhsStyle) = change(context) { list ->
+        list.map { if (it.id == id) it.copy(label = label) else it }
     }
 
     @Synchronized
@@ -71,7 +79,7 @@ object Playlists {
         load(context)
         _all.value = edit(_all.value)
         val array = JSONArray(_all.value.map {
-            JSONObject().put("id", it.id).put("name", it.name).put("virtual", it.virtual).put("songs", it.songs.toJsonArray())
+            JSONObject().put("id", it.id).put("name", it.name).put("virtual", it.virtual).put("songs", it.songs.toJsonArray()).put("label", it.label.name)
         })
         file(context).writeText(array.toString())
     }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: its own splash would show the round-cropped launcher icon, then jump to the app's
+         bigger opening screen (Splash.kt). A blank black one instead, so the logo appears only once. -->
+    <style name="Theme.Music_app" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/skratch_black</item>
+        <item name="android:windowSplashScreenBackground">@color/skratch_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>
