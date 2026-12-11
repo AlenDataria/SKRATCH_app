@@ -59,11 +59,11 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -101,6 +101,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import coil.compose.AsyncImage
 import com.alen.musicapp.ui.theme.Music_appTheme
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
@@ -137,22 +138,19 @@ class MainActivity : ComponentActivity() {
                 var searchPlaylist by remember { mutableStateOf<String?>(null) }
                 var playerOpen by remember { mutableStateOf(false) }
                 var loggingIn by remember { mutableStateOf(false) }
-                val pager = rememberPagerState(initialPage = 1) { 3 }
+                var accountOpen by remember { mutableStateOf(false) }
+                val pager = rememberPagerState(initialPage = HOME_PAGE) { 3 }
                 val scope = rememberCoroutineScope()
-                // The mix belongs to the Search page: opening one from elsewhere takes you there.
+                // Mixes and artists open on top of whichever page is showing; the bottom bar closes them.
                 fun openMix(mix: MixRef) {
                     mixOf = mix
-                    searchPlaylist = null
                     playerOpen = false // the player's ⋮ menu can open a mix, which would stay hidden behind it
-                    scope.launch { pager.animateScrollToPage(SEARCH_PAGE) }
                 }
-                // Same for an artist; their albums then open as mixes on top of it.
+                // Their albums then open as mixes on top of the artist.
                 fun openArtist(artist: Artist) {
                     if (artists.lastOrNull() != artist) artists = artists + artist
                     mixOf = null
-                    searchPlaylist = null
                     playerOpen = false
-                    scope.launch { pager.animateScrollToPage(SEARCH_PAGE) }
                 }
                 val actions = remember {
                     SongActions(playNext = ::playNext, addToQueue = ::addToQueue, openMix = { openMix(MixRef.of(it)) }, openArtist = ::openArtist)
@@ -177,21 +175,40 @@ class MainActivity : ComponentActivity() {
                     Box {
                         Scaffold(
                             modifier = Modifier.fillMaxSize(),
-                            bottomBar = { controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) } },
-                        ) { innerPadding ->
-                            Column(Modifier.padding(innerPadding)) {
-                                if (selection.active) SelectionBar(selection) else PrimaryTabRow(selectedTabIndex = pager.currentPage) {
-                                    listOf("Account", "Libreria", "Cerca").forEachIndexed { i, label ->
-                                        Tab(pager.currentPage == i, onClick = {
-                                            scope.launch { pager.animateScrollToPage(i) }
-                                        }, text = { Text(label) })
+                            bottomBar = {
+                                Column {
+                                    controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) }
+                                    NavigationBar {
+                                        listOf(
+                                            Triple("Home", R.drawable.ic_home, HOME_PAGE),
+                                            Triple("Cerca", R.drawable.ic_search, SEARCH_PAGE),
+                                            Triple("Libreria", R.drawable.ic_library, LIBRARY_PAGE),
+                                        ).forEach { (label, icon, page) ->
+                                            NavigationBarItem(
+                                                selected = pager.currentPage == page,
+                                                onClick = {
+                                                    artists = emptyList()
+                                                    mixOf = null
+                                                    accountOpen = false
+                                                    scope.launch { pager.scrollToPage(page) }
+                                                },
+                                                icon = { Icon(painterResource(icon), contentDescription = null) },
+                                                label = { Text(label) },
+                                            )
+                                        }
                                     }
                                 }
-                                // All three pages stay composed, so search results and an open mix survive swiping away and back.
-                                HorizontalPager(pager, beyondViewportPageCount = 2, modifier = Modifier.weight(1f)) { page ->
+                            },
+                        ) { innerPadding ->
+                            Column(Modifier.padding(innerPadding)) {
+                                if (selection.active) SelectionBar(selection)
+                                Box(Modifier.weight(1f)) {
+                                    // All three pages stay composed, so search results survive going to another page and back.
+                                    // No swiping between pages: the Home's rows scroll sideways.
+                                    HorizontalPager(pager, beyondViewportPageCount = 2, userScrollEnabled = false) { page ->
                                     when (page) {
-                                        0 -> AccountScreen(onLogin = { loggingIn = true })
-                                        1 -> Box {
+                                        HOME_PAGE -> HomeScreen(onPlay = ::playWithMix, onOpenMix = ::openMix, onOpenAccount = { accountOpen = true })
+                                        LIBRARY_PAGE -> Box {
                                             LibraryScreen(onPlay = ::play, onOpenPlaylist = { libraryPlaylist = it.id })
                                             libraryPlaylist?.let {
                                                 PlaylistScreen(it, onBack = { libraryPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == LIBRARY_PAGE)
@@ -200,7 +217,6 @@ class MainActivity : ComponentActivity() {
                                         else -> Box {
                                             SearchScreen(
                                                 onPlay = ::playWithMix,
-                                                onOpenMix = ::openMix,
                                                 onOpenPlaylist = {
                                                     searchPlaylist = it.id
                                                     mixOf = null
@@ -209,23 +225,19 @@ class MainActivity : ComponentActivity() {
                                             searchPlaylist?.let {
                                                 PlaylistScreen(it, onBack = { searchPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == SEARCH_PAGE)
                                             }
-                                            artists.lastOrNull()?.let {
-                                                ArtistScreen(
-                                                    it,
-                                                    onBack = { artists = artists.dropLast(1) },
-                                                    onPlay = ::play,
-                                                    onOpenMix = { mix -> mixOf = mix },
-                                                    backEnabled = pager.currentPage == SEARCH_PAGE,
-                                                )
-                                            }
-                                            mixOf?.let {
-                                                MixScreen(
-                                                    it,
-                                                    onBack = { mixOf = null },
-                                                    onPlay = ::play,
-                                                    // Back on another page must not close a mix hidden on this one.
-                                                    backEnabled = pager.currentPage == SEARCH_PAGE,
-                                                )
+                                        }
+                                    }
+                                    }
+                                    artists.lastOrNull()?.let {
+                                        ArtistScreen(it, onBack = { artists = artists.dropLast(1) }, onPlay = ::play, onOpenMix = { mix -> mixOf = mix }, backEnabled = true)
+                                    }
+                                    mixOf?.let { MixScreen(it, onBack = { mixOf = null }, onPlay = ::play, backEnabled = true) }
+                                    if (accountOpen) {
+                                        BackHandler { accountOpen = false }
+                                        Surface(Modifier.fillMaxSize()) {
+                                            Column {
+                                                TextButton(onClick = { accountOpen = false }, Modifier.padding(horizontal = 16.dp)) { IconLabel(R.drawable.ic_arrow_back, "Indietro") }
+                                                AccountScreen(onLogin = { loggingIn = true })
                                             }
                                         }
                                     }
@@ -258,7 +270,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val future = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         controllerFuture = future
-        future.addListener({ controller = future.get() }, ContextCompat.getMainExecutor(this))
+        // onStop cancels the future when the app is left before it connects; get() would then crash.
+        future.addListener({ if (!future.isCancelled) controller = future.get() }, ContextCompat.getMainExecutor(this))
     }
 
     override fun onStop() {
@@ -333,8 +346,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val LIBRARY_PAGE = 1
-private const val SEARCH_PAGE = 2
+private const val HOME_PAGE = 0
+private const val SEARCH_PAGE = 1
+private const val LIBRARY_PAGE = 2
 
 private data class PlayerUi(
     val videoId: String?,
@@ -607,7 +621,7 @@ private fun PlayerButtons(player: Player, ui: PlayerUi, big: Boolean = false) {
 }
 
 @Composable
-fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlaylist: (Playlist) -> Unit, modifier: Modifier = Modifier) {
+fun SearchScreen(onPlay: (Song) -> Unit, onOpenPlaylist: (Playlist) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -617,11 +631,6 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
-    val loggedIn by Account.loggedIn.collectAsState()
-    val shelves by Home.shelves.collectAsState()
-    val mixesLoading by Home.loading.collectAsState()
-    val mixesError by Home.error.collectAsState()
-    val history by History.songs.collectAsState()
     val playlists by Playlists.all.collectAsState()
     var creatingPlaylist by remember { mutableStateOf(false) }
 
@@ -678,59 +687,11 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
         }
         LazyColumn {
             if (query.isBlank()) {
-                // Empty box: what to listen to without searching.
-                if (history.isNotEmpty()) {
-                    item { Text("Ascoltati di recente", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp)) }
-                    // "h-" keeps keys unique: the same song can also be in the mixes below.
-                    items(history.take(20), key = { "h-${it.id}" }) { song ->
-                        SongRow(
-                            song,
-                            onClick = {
-                                focusManager.clearFocus()
-                                onPlay(song)
-                            },
-                            trailing = {
-                                DownloadButton(song)
-                                SongMenu(song)
-                            },
-                        )
-                    }
-                }
+                // Empty box: the streaming playlists (recent songs and mixes are on the Home).
                 playlistSection("Playlist virtuali", playlists.filter { it.virtual }, onNew = { creatingPlaylist = true }, onOpen = {
                     focusManager.clearFocus()
                     onOpenPlaylist(it)
                 })
-                item {
-                    if (loggedIn) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                            Text("Mix per te", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { Home.refresh(context, scope) }, enabled = !mixesLoading) { Text("Aggiorna") }
-                        }
-                    }
-                    val hint = when {
-                        !loggedIn -> "Accedi dalla pagina Account (scorri a sinistra) per vedere i mix per te."
-                        mixesError != null -> "Errore: $mixesError"
-                        shelves?.isEmpty() == true -> "Nessun mix trovato. Se dura, esci e rientra dalla pagina Account."
-                        else -> null
-                    }
-                    if (mixesLoading) CircularProgressIndicator(Modifier.padding(16.dp))
-                    hint?.let {
-                        Text(
-                            it,
-                            color = if (mixesError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 16.dp),
-                        )
-                    }
-                }
-                if (loggedIn) {
-                    shelfItems(shelves.orEmpty(), onOpenMix = {
-                        focusManager.clearFocus()
-                        onOpenMix(it)
-                    }, onOpenArtist = {
-                        focusManager.clearFocus()
-                        actions.openArtist(it)
-                    })
-                }
             } else {
                 items(artists, key = { it.channelId }) { artist ->
                     Row(
@@ -935,18 +896,15 @@ fun SongRow(
 @Composable
 fun Thumbnail(url: String) = RemoteImage(listOf(url), Modifier.size(96.dp, 54.dp))
 
-// Shows the first of the urls that loads.
-// shortcut: no cache, images re-download when scrolled back into view; switch to Coil if lists get long.
+// Shows the first of the urls that loads; Coil keeps them in memory and on disk, so scrolling back doesn't re-download.
 @Composable
 fun RemoteImage(urls: List<String>, modifier: Modifier = Modifier) {
-    val bitmap by produceState<ImageBitmap?>(null, urls) {
-        value = withContext(Dispatchers.IO) {
-            urls.firstNotNullOfOrNull { url ->
-                runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it).asImageBitmap() } }.getOrNull()
-            }
-        }
-    }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
-        bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-    }
+    var tried by remember(urls) { mutableIntStateOf(0) }
+    AsyncImage(
+        model = urls.getOrNull(tried),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        onError = { if (tried < urls.lastIndex) tried++ },
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+    )
 }
