@@ -7,11 +7,26 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** A card on the YouTube Music home: a mix, playlist, album or song, opened as a list of songs. */
-class HomeItem(val ref: MixRef, val subtitle: String)
+/**
+ * A card on YouTube Music: a mix, playlist, album or song, opened as a list of songs, or an artist, opened as their page.
+ * For an artist, ref only carries the name and picture for the row.
+ */
+class HomeItem(val ref: MixRef, val subtitle: String, val artist: Artist? = null)
 
-/** A row of the YouTube Music home ("Mixed for you", "Quick picks"…). */
+/** A row of a YouTube Music page ("Mixed for you", "Album", "Ai fan potrebbe anche piacere"…). */
 class Shelf(val title: String, val items: List<HomeItem>)
+
+/** An artist's page on YouTube Music. Label and lyrics channels have one too, with only videos and playlists. */
+class ArtistPage(
+    val name: String,
+    val pictureUrl: String?,
+    val listeners: String,
+    val radio: MixRef?,
+    val topSongs: List<Song>,
+    /** All the artist's songs, a playlist behind "Brani più ascoltati". */
+    val allSongs: MixRef?,
+    val shelves: List<Shelf>,
+)
 
 // YouTube Music's own API (InnerTube), called directly like the web app does: ~0.5 s instead of
 // yt-dlp's 2-5 s, and it has what yt-dlp can't read (the YouTube Music home, artist pages, genres).
@@ -32,6 +47,9 @@ object YouTubeMusic {
 
     // Blocking: call from a background thread.
     fun home(context: Context): List<Shelf> = parseHomeShelves(browse(context, "FEmusic_home"))
+
+    // The artist's page is the browse page of their channel id, the same id YouTube uses.
+    fun artist(context: Context, channelId: String): ArtistPage = parseArtistPage(browse(context, channelId))
 
     private fun browse(context: Context, browseId: String): JSONObject {
         val cookies = mapOf("SOCS" to "CAI") + youtubeCookies(context)
@@ -69,16 +87,58 @@ object YouTubeMusic {
 }
 
 // shortcut: only the first page of the home (~6-10 rows); follow its continuation if more rows are wanted.
-fun parseHomeShelves(json: JSONObject): List<Shelf> {
-    val sections = json.at("contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents") as? JSONArray
-        ?: error("Home di YouTube Music non riconosciuta")
-    return sections.objects().mapNotNull { it.optJSONObject("musicCarouselShelfRenderer") }.mapNotNull { shelf ->
-        val title = shelf.at("header", "musicCarouselShelfBasicHeaderRenderer", "title", "runs", 0, "text") as? String ?: return@mapNotNull null
-        val items = shelf.optJSONArray("contents")?.objects().orEmpty().mapNotNull {
-            parseHomeItem(it.optJSONObject("musicTwoRowItemRenderer") ?: it.optJSONObject("musicResponsiveListItemRenderer") ?: return@mapNotNull null)
-        }
-        Shelf(title, items).takeIf { items.isNotEmpty() }
+fun parseHomeShelves(json: JSONObject): List<Shelf> =
+    sections(json, "Home di YouTube Music non riconosciuta").mapNotNull { it.optJSONObject("musicCarouselShelfRenderer")?.let(::parseShelf) }
+
+fun parseArtistPage(json: JSONObject): ArtistPage {
+    // "musicImmersiveHeaderRenderer" for artists, "musicVisualHeaderRenderer" for other channels.
+    val header = (json.opt("header") as? JSONObject)?.let { h -> h.keys().asSequence().firstOrNull()?.let(h::optJSONObject) }
+        ?: error("Pagina dell'artista non riconosciuta")
+    val name = header.at("title", "runs", 0, "text") as? String ?: ""
+    val pictures = header.find("musicThumbnailRenderer")?.at("thumbnail", "thumbnails") as? JSONArray
+    val picture = pictures?.optJSONObject(pictures.length() - 1)?.optString("url")
+    val sections = sections(json, "Pagina dell'artista non riconosciuta")
+    val songShelf = sections.firstNotNullOfOrNull { it.optJSONObject("musicShelfRenderer") }
+    val allSongsId = songShelf?.at("bottomEndpoint", "browseEndpoint", "browseId") as? String
+    val topSongs = songShelf?.optJSONArray("contents")?.objects().orEmpty()
+        .mapNotNull { it.optJSONObject("musicResponsiveListItemRenderer")?.let(::parseSong) }
+    return ArtistPage(
+        name = name,
+        pictureUrl = picture,
+        listeners = (header.at("monthlyListenerCount", "runs", 0, "text") as? String).orEmpty(),
+        topSongs = topSongs,
+        // The artist's mix (RDEM…) is under "startRadioButton" for most pages, but look for it anywhere in the header.
+        radio = (header.find("watchEndpoint") { it.has("videoId") && it.optString("playlistId").startsWith("RDEM") } ?: topSongs.firstOrNull()?.let { JSONObject().put("videoId", it.id) })
+            ?.let { songMix("Radio di $name", it, picture) },
+        allSongs = allSongsId?.takeIf { it.startsWith("VL") }?.let { MixRef("Brani di $name", it.drop(2), null, picture) },
+        shelves = sections.mapNotNull { it.optJSONObject("musicCarouselShelfRenderer")?.let(::parseShelf) },
+    )
+}
+
+private fun sections(json: JSONObject, unknown: String) =
+    (json.at("contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents") as? JSONArray)
+        ?.objects() ?: error(unknown)
+
+private fun parseShelf(shelf: JSONObject): Shelf? {
+    val title = shelf.at("header", "musicCarouselShelfBasicHeaderRenderer", "title", "runs", 0, "text") as? String ?: return null
+    val items = shelf.optJSONArray("contents")?.objects().orEmpty().mapNotNull {
+        parseHomeItem(it.optJSONObject("musicTwoRowItemRenderer") ?: it.optJSONObject("musicResponsiveListItemRenderer") ?: return@mapNotNull null)
     }
+    return Shelf(title, items).takeIf { items.isNotEmpty() }
+}
+
+// A song row ("Brani più ascoltati"): title, then the artists, then the plays.
+private fun parseSong(r: JSONObject): Song? {
+    val id = r.at("playlistItemData", "videoId") as? String ?: return null
+    val artists = r.at("flexColumns", 1, "musicResponsiveListItemFlexColumnRenderer", "text", "runs") as? JSONArray
+    return Song(
+        id = id,
+        title = r.at("flexColumns", 0, "musicResponsiveListItemFlexColumnRenderer", "text", "runs", 0, "text") as? String ?: return null,
+        artist = artists?.objects().orEmpty().joinToString("") { it.optString("text") },
+        durationSeconds = null, // not on artist pages
+        thumbnailUrl = "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+        channelId = artists?.find("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") },
+    )
 }
 
 // Cards (musicTwoRowItemRenderer) and song rows (musicResponsiveListItemRenderer) keep the same things in different places.
@@ -95,7 +155,7 @@ private fun parseHomeItem(r: JSONObject): HomeItem? {
         // Mixes and song cards: a seed song plus its list, the same as a song's mix.
         watch != null -> songMix(title, watch, thumb)
         browseId?.startsWith("VL") == true -> MixRef(title, browseId.drop(2), null, thumb) // a playlist
-        browseId?.startsWith("UC") == true -> return null // shortcut: artists open from tappa 8 on
+        browseId?.startsWith("UC") == true -> return HomeItem(MixRef(title, "", null, thumb), subtitle, Artist(browseId, title))
         // Albums: their play button holds the album's playlist.
         else -> r.find("watchPlaylistEndpoint")?.let { MixRef(title, it.getString("playlistId"), null, thumb) }
             ?: r.find("watchEndpoint")?.let { songMix(title, it, thumb) } // song rows ("Quick picks")
@@ -120,9 +180,9 @@ private fun Any?.at(vararg path: Any): Any? = path.fold(this) { o, key ->
 
 private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
 
-// The first object found under this key, depth-first.
-private fun Any?.find(key: String): JSONObject? = when (this) {
-    is JSONObject -> optJSONObject(key) ?: keys().asSequence().firstNotNullOfOrNull { opt(it).find(key) }
-    is JSONArray -> (0 until length()).firstNotNullOfOrNull { opt(it).find(key) }
+// The first object found under this key (and accepted), depth-first.
+private fun Any?.find(key: String, accept: (JSONObject) -> Boolean = { true }): JSONObject? = when (this) {
+    is JSONObject -> optJSONObject(key)?.takeIf(accept) ?: keys().asSequence().firstNotNullOfOrNull { opt(it).find(key, accept) }
+    is JSONArray -> (0 until length()).firstNotNullOfOrNull { opt(it).find(key, accept) }
     else -> null
 }

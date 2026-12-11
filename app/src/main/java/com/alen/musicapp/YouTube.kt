@@ -5,10 +5,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 data class Song(
@@ -24,9 +21,6 @@ data class Song(
 data class Artist(val channelId: String, val name: String)
 
 class SearchResults(val artists: List<Artist>, val songs: List<Song>)
-
-/** An album or single from a channel's Releases tab; YouTube serves both as a playlist. */
-class Release(val title: String, val artist: String, val listId: String, val firstSongId: String, val songCount: Int)
 
 object YouTube {
     private var ready = false
@@ -48,17 +42,6 @@ object YouTube {
     fun search(context: Context, query: String): SearchResults {
         val json = json(context, "ytsearch20:$query", accountCookies(context))
         return SearchResults(parseArtists(json), parseEntries(json))
-    }
-
-    // yt-dlp reads this tab but drops each release's song count, the only thing that tells a single
-    // from an album (the "Album" label is on all of them); the page itself has it, and loads in ~0.5 s.
-    // shortcut: only the first page of releases (~20-30, newest first); follow the continuation if an artist needs more.
-    fun releases(channelId: String): List<Release> {
-        val conn = URL("https://www.youtube.com/channel/$channelId/releases").openConnection() as HttpURLConnection
-        conn.setRequestProperty("Accept-Language", "en")
-        conn.setRequestProperty("Cookie", "SOCS=CAI") // skips the EU cookie-consent page
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-        return parseReleases(conn.inputStream.use { it.readBytes().decodeToString() })
     }
 
     // A mix runs to ~300 songs and fetching them all takes ~20 s; the first 50 take ~5 s.
@@ -136,38 +119,6 @@ fun parseEntries(json: String): List<Song> = entries(json).filter { it.optString
 fun parseArtists(json: String): List<Artist> = entries(json)
     .filter { it.optString("ie_key") == "YoutubeTab" && it.optString("id").startsWith("UC") }
     .map { Artist(it.getString("id"), it.text("title")) }
-
-fun parseReleases(html: String): List<Release> {
-    val start = html.indexOf("var ytInitialData = ")
-    if (start < 0) error("Pagina dell'artista non riconosciuta")
-    // The tokener reads one JSON value and stops, so the script after it doesn't matter.
-    val data = JSONTokener(html.substring(start + "var ytInitialData = ".length)).nextValue()
-    val found = mutableListOf<JSONObject>()
-    fun walk(o: Any?) {
-        when (o) {
-            is JSONObject -> {
-                val release = o.optJSONObject("playlistRenderer")
-                if (release != null) found.add(release) else o.keys().forEach { walk(o.get(it)) }
-            }
-            is JSONArray -> for (i in 0 until o.length()) walk(o.get(i))
-        }
-    }
-    walk(data)
-    return found.mapNotNull { p ->
-        val firstSong = p.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId").orEmpty()
-        if (firstSong.isEmpty()) return@mapNotNull null
-        // Runs are "Måneskin", " · ", "Album"; the artists are what comes before the dot.
-        val runs = p.optJSONObject("shortBylineText")?.optJSONArray("runs")
-        val byline = (0 until (runs?.length() ?: 0)).joinToString("") { runs!!.getJSONObject(it).text("text") }
-        Release(
-            title = p.optJSONObject("title")?.text("simpleText").orEmpty(),
-            artist = byline.substringBeforeLast(" · "),
-            listId = p.getString("playlistId"),
-            firstSongId = firstSong,
-            songCount = p.optString("videoCount").toIntOrNull() ?: 0,
-        )
-    }
-}
 
 data class MixRef(
     val title: String,

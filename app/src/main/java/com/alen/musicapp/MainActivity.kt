@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -129,7 +130,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             Music_appTheme {
                 var mixOf by remember { mutableStateOf<MixRef?>(null) }
-                var artistOf by remember { mutableStateOf<Artist?>(null) }
+                // Artists opened one from another (similar artists); Back returns to the previous one.
+                var artists by remember { mutableStateOf(listOf<Artist>()) }
                 // Each page keeps its own open playlist: normal ones in the Library, virtual ones in Search.
                 var libraryPlaylist by remember { mutableStateOf<String?>(null) }
                 var searchPlaylist by remember { mutableStateOf<String?>(null) }
@@ -146,7 +148,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // Same for an artist; their albums then open as mixes on top of it.
                 fun openArtist(artist: Artist) {
-                    artistOf = artist
+                    if (artists.lastOrNull() != artist) artists = artists + artist
                     mixOf = null
                     searchPlaylist = null
                     playerOpen = false
@@ -207,12 +209,12 @@ class MainActivity : ComponentActivity() {
                                             searchPlaylist?.let {
                                                 PlaylistScreen(it, onBack = { searchPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == SEARCH_PAGE)
                                             }
-                                            artistOf?.let {
+                                            artists.lastOrNull()?.let {
                                                 ArtistScreen(
                                                     it,
-                                                    onBack = { artistOf = null },
+                                                    onBack = { artists = artists.dropLast(1) },
                                                     onPlay = ::play,
-                                                    onOpenAlbum = { album -> mixOf = album },
+                                                    onOpenMix = { mix -> mixOf = mix },
                                                     backEnabled = pager.currentPage == SEARCH_PAGE,
                                                 )
                                             }
@@ -721,18 +723,13 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
                     }
                 }
                 if (loggedIn) {
-                    // The same mix can be in two rows, so keys use positions.
-                    shelves.orEmpty().forEachIndexed { s, shelf ->
-                        item(key = "shelf-$s") {
-                            Text(shelf.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                        }
-                        itemsIndexed(shelf.items, key = { i, _ -> "shelf-$s-$i" }) { _, item ->
-                            MixRow(item.ref, subtitle = item.subtitle, onClick = {
-                                focusManager.clearFocus()
-                                onOpenMix(item.ref)
-                            })
-                        }
-                    }
+                    shelfItems(shelves.orEmpty(), onOpenMix = {
+                        focusManager.clearFocus()
+                        onOpenMix(it)
+                    }, onOpenArtist = {
+                        focusManager.clearFocus()
+                        actions.openArtist(it)
+                    })
                 }
             } else {
                 items(artists, key = { it.channelId }) { artist ->
@@ -751,7 +748,7 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
                         }
                         Column(Modifier.padding(start = 12.dp)) {
                             Text(artist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Artista · album e singoli", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Artista", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -777,6 +774,18 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
             onConfirm = { onOpenPlaylist(Playlists.create(context, it, virtual = true)) },
             onDismiss = { creatingPlaylist = false },
         )
+    }
+}
+
+// Rows of a YouTube Music page, each a title and its cards. The same card can be in two rows, so keys use positions.
+fun LazyListScope.shelfItems(shelves: List<Shelf>, onOpenMix: (MixRef) -> Unit, onOpenArtist: (Artist) -> Unit) {
+    shelves.forEachIndexed { s, shelf ->
+        item(key = "shelf-$s") {
+            Text(shelf.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+        }
+        itemsIndexed(shelf.items, key = { i, _ -> "shelf-$s-$i" }) { _, item ->
+            MixRow(item.ref, subtitle = item.subtitle, onClick = { item.artist?.let(onOpenArtist) ?: onOpenMix(item.ref) })
+        }
     }
 }
 
