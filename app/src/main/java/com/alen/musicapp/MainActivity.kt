@@ -61,6 +61,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -178,7 +182,7 @@ class MainActivity : ComponentActivity() {
                             bottomBar = {
                                 Column {
                                     controller?.let { MiniPlayer(it, onOpen = { playerOpen = true }) }
-                                    NavigationBar {
+                                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                                         listOf(
                                             Triple("Home", R.drawable.ic_home, HOME_PAGE),
                                             Triple("Cerca", R.drawable.ic_search, SEARCH_PAGE),
@@ -194,6 +198,13 @@ class MainActivity : ComponentActivity() {
                                                 },
                                                 icon = { Icon(painterResource(icon), contentDescription = null) },
                                                 label = { Text(label) },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    indicatorColor = Color.Transparent,
+                                                    selectedIconColor = MaterialTheme.colorScheme.onBackground,
+                                                    selectedTextColor = MaterialTheme.colorScheme.onBackground,
+                                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                ),
                                             )
                                         }
                                     }
@@ -400,12 +411,26 @@ fun MiniPlayer(player: Player, onOpen: () -> Unit) {
     val ui = rememberPlayerUi(player)
     if (ui.videoId == null) return
 
-    Surface(tonalElevation = 3.dp) {
+    var progress by remember { mutableStateOf(0f) }
+    LaunchedEffect(player) {
+        while (true) {
+            progress = if (player.duration > 0) player.currentPosition.toFloat() / player.duration else 0f
+            delay(1000)
+        }
+    }
+    // A card in the cover's colour, like Spotify's; the bottom bar below it handles the system insets.
+    Surface(
+        color = coverColor(ui.videoId, MaterialTheme.colorScheme.surfaceVariant).darker(),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Column {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onOpen).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            RemoteImage(listOf("https://i.ytimg.com/vi/${ui.videoId}/mqdefault.jpg"), Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)))
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(ui.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     ui.status,
@@ -416,6 +441,14 @@ fun MiniPlayer(player: Player, onOpen: () -> Unit) {
                 )
             }
             PlayerButtons(player, ui)
+        }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(2.dp),
+            color = Color.White,
+            trackColor = Color.White.copy(alpha = 0.2f),
+            drawStopIndicator = {},
+        )
         }
     }
 }
@@ -438,8 +471,13 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
     val duration = ui.durationMs.toFloat()
     val shown = dragging ?: position.toFloat().coerceIn(0f, duration)
 
+    val background = MaterialTheme.colorScheme.background
+    val cover = coverColor(ui.videoId, background)
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.background(Brush.verticalGradient(listOf(cover, background))).systemBarsPadding().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Row(Modifier.fillMaxWidth()) {
                 IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_keyboard_arrow_down), "Chiudi il player") }
                 Spacer(Modifier.weight(1f))
@@ -454,7 +492,7 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(24.dp))
-            Text(ui.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+            Text(ui.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             // The artist's name opens their page, once the player shows it (not while loading or on errors).
             val artistChannel = ui.channelId?.takeIf { ui.status == ui.artist }
             Text(
@@ -633,9 +671,18 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenPlaylist: (Playlist) -> Unit, mod
     val focusManager = LocalFocusManager.current
     val playlists by Playlists.all.collectAsState()
     var creatingPlaylist by remember { mutableStateOf(false) }
+    // While typing, suggestions take the place of the results; searching hides them.
+    var typing by remember { mutableStateOf(false) }
+    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(query, typing) {
+        if (!typing || query.isBlank()) return@LaunchedEffect
+        delay(250) // a new letter within this time restarts the wait, so fast typing asks only once
+        suggestions = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.suggestions(context, query.trim()) } }.getOrDefault(suggestions)
+    }
 
     fun search() {
         focusManager.clearFocus() // hides the keyboard
+        typing = false
         if (query.isBlank() || loading) return
         loading = true
         error = null
@@ -665,7 +712,9 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenPlaylist: (Playlist) -> Unit, mod
                 value = query,
                 onValueChange = {
                     query = it
+                    typing = true
                     if (it.isBlank()) {
+                        suggestions = emptyList()
                         results = emptyList()
                         artists = emptyList()
                         error = null
@@ -692,6 +741,19 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenPlaylist: (Playlist) -> Unit, mod
                     focusManager.clearFocus()
                     onOpenPlaylist(it)
                 })
+            } else if (typing && suggestions.isNotEmpty()) {
+                items(suggestions) { suggestion ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            query = suggestion
+                            search()
+                        }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(suggestion, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
+                    }
+                }
             } else {
                 items(artists, key = { it.channelId }) { artist ->
                     Row(

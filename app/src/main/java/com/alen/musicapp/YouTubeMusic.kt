@@ -48,12 +48,19 @@ object YouTubeMusic {
     // Blocking: call from a background thread.
     fun home(context: Context): List<Shelf> = parseHomeShelves(browse(context, "FEmusic_home"))
 
+    // What YouTube Music proposes while typing (~0.7 s): the full searches, e.g. "lucio dalla la sera dei miracoli".
+    fun suggestions(context: Context, input: String): List<String> =
+        call(context, "music/get_search_suggestions", JSONObject().put("input", input))
+            .findAll("searchSuggestionRenderer").mapNotNull { it.at("navigationEndpoint", "searchEndpoint", "query") as? String }
+
     // The artist's page is the browse page of their channel id, the same id YouTube uses.
     fun artist(context: Context, channelId: String): ArtistPage = parseArtistPage(browse(context, channelId))
 
-    private fun browse(context: Context, browseId: String): JSONObject {
+    private fun browse(context: Context, browseId: String) = call(context, "browse", JSONObject().put("browseId", browseId))
+
+    private fun call(context: Context, endpoint: String, body: JSONObject): JSONObject {
         val cookies = mapOf("SOCS" to "CAI") + youtubeCookies(context)
-        val conn = URL("$ORIGIN/youtubei/v1/browse?prettyPrint=false").openConnection() as HttpURLConnection
+        val conn = URL("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
@@ -65,7 +72,7 @@ object YouTubeMusic {
         conn.setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
         cookies["SAPISID"]?.let { conn.setRequestProperty("Authorization", sapisidHash(it)) }
         val client = JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", clientVersion).put("hl", "it").put("gl", "IT")
-        val body = JSONObject().put("context", JSONObject().put("client", client)).put("browseId", browseId)
+        body.put("context", JSONObject().put("client", client))
         conn.outputStream.use { it.write(body.toString().toByteArray()) }
         if (conn.responseCode != 200) error("YouTube Music ha risposto ${conn.responseCode}")
         return JSONObject(conn.inputStream.use { it.readBytes().decodeToString() })
@@ -179,6 +186,13 @@ private fun Any?.at(vararg path: Any): Any? = path.fold(this) { o, key ->
 }
 
 private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
+
+// Every object found under this key, depth-first.
+private fun Any?.findAll(key: String): List<JSONObject> = when (this) {
+    is JSONObject -> listOfNotNull(optJSONObject(key)) + keys().asSequence().toList().flatMap { opt(it).findAll(key) }
+    is JSONArray -> (0 until length()).flatMap { opt(it).findAll(key) }
+    else -> emptyList()
+}
 
 // The first object found under this key (and accepted), depth-first.
 private fun Any?.find(key: String, accept: (JSONObject) -> Boolean = { true }): JSONObject? = when (this) {

@@ -1,5 +1,6 @@
 package com.alen.musicapp
 
+import android.content.Context
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
@@ -17,6 +18,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 
 // Plays in the background and gives the notification, lock-screen and headphone controls.
@@ -53,7 +56,14 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.let { History.record(this@PlaybackService, it.toSong()) }
             }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) {
+                    LastQueue.save(this@PlaybackService, player)
+                }
+            }
         })
+        LastQueue.restore(this, player)
         session = MediaSession.Builder(this, player).setCallback(object : MediaSession.Callback {
             // Items arriving from the app may lose their URI on the way in; rebuild it from the id.
             override fun onAddMediaItems(
@@ -70,11 +80,42 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         session?.run {
+            LastQueue.save(this@PlaybackService, player) // where the song had got to
             player.release()
             release()
         }
         session = null
         super.onDestroy()
+    }
+}
+
+/** The queue and the point reached, so the last song is still there, paused, when the app is reopened (like Spotify). */
+private object LastQueue {
+    private fun file(context: Context) = File(context.filesDir, "last_queue.json")
+
+    fun save(context: Context, player: Player) {
+        if (player.mediaItemCount == 0) return
+        val songs = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
+        file(context).writeText(
+            JSONObject()
+                .put("index", player.currentMediaItemIndex)
+                .put("position", player.currentPosition)
+                .put("songs", songs.toJsonArray())
+                .toString()
+        )
+    }
+
+    // shortcut: songs queued by hand come back as ordinary queue songs ("Casuale" may move them); keep the mark if that matters.
+    fun restore(context: Context, player: Player) {
+        val file = file(context)
+        if (!file.exists()) return
+        try {
+            val saved = JSONObject(file.readText())
+            player.setMediaItems(saved.getJSONArray("songs").toSongs().map { it.toMediaItem() }, saved.getInt("index"), saved.getLong("position"))
+            player.prepare() // paused: ready for play, which does nothing on a player that isn't prepared
+        } catch (e: Exception) {
+            file.delete() // a broken file would fail the same way at every start
+        }
     }
 }
 
