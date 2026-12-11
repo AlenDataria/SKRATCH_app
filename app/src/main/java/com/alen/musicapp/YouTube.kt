@@ -113,6 +113,8 @@ data class MixRef(
     val listId: String,
     val seedId: String?,
     val thumbnailUrl: String? = seedId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" },
+    /** Songs already known (a Daily Mix, made by the app): shown as they are instead of read from YouTube. */
+    val songs: List<Song>? = null,
 ) {
     companion object {
         // A song's mix is the playlist RD + its id.

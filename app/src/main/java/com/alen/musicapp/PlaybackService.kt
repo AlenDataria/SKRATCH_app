@@ -1,6 +1,7 @@
 package com.alen.musicapp
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
@@ -52,8 +53,33 @@ class PlaybackService : MediaSessionService() {
             .build()
         // Recorded here rather than in the app's screen, which is gone while a mix plays on with the screen off.
         History.load(this)
+        PlayStats.load(this)
         player.addListener(object : Player.Listener {
+            // The song on and how long it has really played (pauses don't count), to tell a listen from a skip.
+            private var current: Song? = null
+            private var listenedMs = 0L
+            private var playingSince = 0L // elapsedRealtime when it started playing; 0 while paused
+
+            private fun listenedNow() = listenedMs + if (playingSince > 0) SystemClock.elapsedRealtime() - playingSince else 0
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) playingSince = SystemClock.elapsedRealtime()
+                else {
+                    listenedMs = listenedNow()
+                    playingSince = 0
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                current?.let { song ->
+                    val ms = listenedNow()
+                    if (ms >= PlayStats.LISTENED_MS) PlayStats.played(this@PlaybackService, song)
+                    // SEEK is the user moving on (next, or tapping another song in the queue), not the song ending.
+                    else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) PlayStats.skipped(this@PlaybackService, song)
+                }
+                current = mediaItem?.toSong()
+                listenedMs = 0
+                playingSince = if (player.isPlaying) SystemClock.elapsedRealtime() else 0
                 mediaItem?.let { History.record(this@PlaybackService, it.toSong()) }
             }
 

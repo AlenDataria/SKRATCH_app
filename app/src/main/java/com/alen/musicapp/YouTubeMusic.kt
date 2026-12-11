@@ -67,6 +67,11 @@ object YouTubeMusic {
     // A mood or genre is a page of playlist rows, like the home.
     fun genre(context: Context, genre: Genre): List<Shelf> = parseHomeShelves(browse(context, "FEmusic_moods_and_genres_category", genre.params))
 
+    // A radio or mix as YouTube Music plays it (~1.5 s for 50 songs, yt-dlp takes ~5): the queue of the "next" request.
+    fun radio(context: Context, mix: MixRef): List<Song> = parseQueue(
+        call(context, "next", JSONObject().put("playlistId", mix.listId).apply { mix.seedId?.let { put("videoId", it) } })
+    )
+
     // The artist's page is the browse page of their channel id, the same id YouTube uses.
     fun artist(context: Context, channelId: String): ArtistPage = parseArtistPage(browse(context, channelId))
 
@@ -170,6 +175,21 @@ fun parseGenres(json: JSONObject): List<Pair<String, List<Genre>>> =
         }
         (grid.at("header", "gridHeaderRenderer", "title", "runs", 0, "text") as? String).orEmpty() to tiles
     }
+
+// The queue's songs; the byline is "Lucio Dalla • Album • 1993", artists first.
+fun parseQueue(json: JSONObject): List<Song> = json.findAll("playlistPanelVideoRenderer").mapNotNull { v ->
+    val id = v.optString("videoId").ifEmpty { return@mapNotNull null }
+    val byline = v.at("longBylineText", "runs") as? JSONArray
+    val length = (v.at("lengthText", "runs", 0, "text") as? String)?.split(':')?.mapNotNull { it.toIntOrNull() }
+    Song(
+        id = id,
+        title = v.at("title", "runs", 0, "text") as? String ?: return@mapNotNull null,
+        artist = byline?.objects().orEmpty().joinToString("") { it.optString("text") }.substringBefore(" • "),
+        durationSeconds = length?.takeIf { it.isNotEmpty() }?.fold(0) { total, part -> total * 60 + part }, // "4:36" or "1:02:03"
+        thumbnailUrl = "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+        channelId = channelOf(byline),
+    )
+}.distinctBy { it.id }
 
 // "Brano • Lucio Dalla • 62 Mln" in searches, just "Lucio Dalla" on artist pages: with a type in front, the artists come second.
 private fun artistOf(byline: JSONArray?): String {

@@ -132,7 +132,8 @@ class MainActivity : ComponentActivity() {
         Account.load(applicationContext)
         History.load(applicationContext)
         Playlists.load(applicationContext)
-        Home.refresh(applicationContext, lifecycleScope) // ready in Search even if the app opens on the Library
+        Home.refresh(applicationContext, lifecycleScope) // ready by the time the Home shows
+        DailyMixes.refresh(applicationContext, lifecycleScope) // remade once a day
         // Light status-bar icons always: the app is dark even when the phone is in light mode.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
@@ -687,7 +688,7 @@ fun MixScreen(mix: MixRef, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit
     BackHandler(enabled = backEnabled, onBack = onBack)
     LaunchedEffect(mix) {
         try {
-            songs = withContext(Dispatchers.IO) { YouTube.mix(context, mix) }
+            songs = mix.songs ?: withContext(Dispatchers.IO) { YouTube.mix(context, mix) }
         } catch (e: Exception) {
             error = (e.message ?: e.toString()).take(300)
         }

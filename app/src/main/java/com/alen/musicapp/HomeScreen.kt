@@ -46,6 +46,7 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
     val loading by Home.loading.collectAsState()
     val error by Home.error.collectAsState()
     val history by History.songs.collectAsState()
+    val dailyMixes by DailyMixes.mixes.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
@@ -64,6 +65,11 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
         if (history.isNotEmpty()) {
             carousel("Ascoltati di recente") {
                 items(history.take(20)) { song -> Cover(song.thumbnailUrl, song.title, song.artist) { onPlay(song) } }
+            }
+        }
+        if (dailyMixes.isNotEmpty()) {
+            carousel("I tuoi Daily Mix") {
+                items(dailyMixes) { mix -> Cover(mix.ref.thumbnailUrl, mix.ref.title, mix.artists) { onOpenMix(mix.ref) } }
             }
         }
         item {
