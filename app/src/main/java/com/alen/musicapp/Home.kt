@@ -9,11 +9,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// The mixes YouTube suggests on the signed-in home page, shown in Search.
+// The signed-in YouTube Music home (its rows of mixes, playlists and songs), shown in Search.
 // Loaded at app start (not when Search opens) so they are ready by the time the user swipes there.
 object Home {
-    private val _mixes = MutableStateFlow<List<MixRef>?>(null)
-    val mixes: StateFlow<List<MixRef>?> = _mixes.asStateFlow()
+    private val _shelves = MutableStateFlow<List<Shelf>?>(null)
+    val shelves: StateFlow<List<Shelf>?> = _shelves.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -26,7 +26,7 @@ object Home {
         _error.value = null
         scope.launch {
             try {
-                _mixes.value = withContext(Dispatchers.IO) { YouTube.homeMixes(context) }
+                _shelves.value = withContext(Dispatchers.IO) { YouTubeMusic.home(context) }
             } catch (e: Exception) {
                 _error.value = (e.message ?: e.toString()).take(300)
             } finally {
@@ -36,7 +36,7 @@ object Home {
     }
 
     fun clear() {
-        _mixes.value = null
+        _shelves.value = null
         _error.value = null
     }
 }

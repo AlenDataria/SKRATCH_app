@@ -57,15 +57,29 @@ Ogni tappa parte solo quando la precedente funziona sul telefono.
   - Note: file in `Musica/Music_app` con nome `Titolo [id].m4a` (opzione `--no-part`, perché la cartella Musica accetta solo file audio). L'elenco dei brani scaricati sta in `downloads.json`, nella memoria privata dell'app. Ancora da fare: eliminare i brani dall'app, scrivere titolo e artista nei file (serve FFmpeg), coda dei download che sopravviva alla chiusura dell'app, permesso per la notifica.
 - [x] **5. Login e mix personali.** Login con Google in una WebView, salvataggio dei cookie, passaggio dei cookie a yt-dlp, schermata con "Il mio mix" e gli altri mix personali. Fatto quando: vedo nell'app gli stessi mix personali che vedo nella home di YouTube.
   - Note: il login passa togliendo dal user agent della WebView i segni `; wv` e `Version/…`. I cookie stanno in `files/cookies.txt`, nella memoria privata dell'app. La scheda "Per te" legge la home con yt-dlp `:ytrec` e tiene solo i mix (id `RD…`); "Il mio mix" è `RDMM<id>` e si apre da `watch?v=<id>&list=RDMM<id>`: senza cookie torna generico. Con l'accesso fatto, anche ricerca e mix delle canzoni usano i cookie; streaming e download restano anonimi. I mix di YouTube Music (Supermix ecc.) non ci sono: yt-dlp non legge quella home.
-- [ ] **6. Extra.** Ricevere i link dal pulsante Condividi di YouTube, libreria dei mix salvati, pulsante "aggiorna yt-dlp", grafica. Da decidere quando ci arrivo.
+- [x] **6. Extra.** Ricevere i link dal pulsante Condividi di YouTube, libreria dei mix salvati, pulsante "aggiorna yt-dlp", grafica. Da decidere quando ci arrivo.
   - **Da fare la prossima volta:**
     - Pulsante **Elimina** sui brani nella sezione Download (cancella il file da `Musica/Music_app` e lo toglie dall'elenco).
     - **Playlist**: crearne di proprie e aggiungerci brani, anche non scaricati.
     - **Aggiungi alla coda**: mettere un brano dopo quello in ascolto o in fondo alla coda, anche se non è scaricato (lo streaming lo gestisce già il player).
   - Ricerca mentre scrivi: i risultati compaiono e cambiano a ogni lettera. Con yt-dlp (2-5 secondi a ricerca) sarebbe lenta e pesante; da fare passando la ricerca a NewPipeExtractor, oppure mostrando i suggerimenti di YouTube mentre scrivo e cercando solo alla scelta. Decidere dopo la tappa 2, vista la velocità reale dei mix.
 
+## Tappe 7-12: livello Spotify
+
+Decise l'11 dicembre 2026. L'algoritmo non lo costruiamo noi: leggiamo quello di YouTube Music (InnerTube, `music.youtube.com/youtubei/v1/...` con i cookie del login, chiamato direttamente come già si fa per gli album dell'artista: ~0,5 s invece dei 2-5 di yt-dlp). Sopra c'è un piccolo algoritmo nostro basato sulla cronologia. Scelte: look simile a Spotify (si lascia SKRATCH/VHS), Coil per le copertine, "Mi piace" e ascolti mandati all'account Google.
+
+- [x] **7. YouTube Music diretto.** Nuovo `YouTubeMusic.kt` che legge le pagine di YouTube Music con i cookie. Fatto quando: l'app mostra, anche come elenco grezzo, le stesse sezioni della home di YouTube Music (Supermix, Mixed for you, Discover mix…).
+  - Note: richiesta `youtubei/v1/browse` (`FEmusic_home`, client `WEB_REMIX`) con i cookie di `cookies.txt` e l'intestazione `SAPISIDHASH`; la versione del client si legge da music.youtube.com una volta per avvio. Le righe stanno nella pagina Cerca sotto "Mix per te" e hanno ancora l'aspetto dei vecchi mix. Si legge solo la prima pagina della home; le schede degli artisti sono saltate (tappa 8). Mix, album e brani si aprono ancora con yt-dlp (`YouTube.mix`) e funzionano tutti. Il vecchio lettore yt-dlp `:ytrec` è stato tolto.
+- [ ] **8. Pagina artista completa.** Foto grande, brani più ascoltati, album, singoli, "Appare in", artisti simili (si aprono), pulsante "Radio artista". Fatto quando: corrisponde alla pagina dello stesso artista su YouTube Music.
+- [ ] **9. Home e design in stile Spotify.** Righe orizzontali di copertine ("Ascoltati di recente", "I tuoi mix", "Scopri", "Nuove uscite"), barra in basso Home/Cerca/Libreria, mini player sempre visibile, player a schermo intero col colore della copertina, cache delle immagini con Coil. Fatto quando: aprendo l'app vedo subito cosa ascoltare senza cercare.
+- [ ] **10. Mix per genere e umore.** Le pagine "Moods & genres" di YouTube Music, più i nostri "Daily Mix 1-4" (artisti più ascoltati raggruppati, con le loro radio unite). Fatto quando: tocco "Rock" o "Daily Mix 2" e parte una lista coerente.
+- [ ] **11. I segnali dei gusti.** Cuore "Mi piace" che arriva anche all'account YouTube, conteggio di ascolti e brani saltati, ascolti mandati alla cronologia YouTube (uno per brano, dopo almeno 30 secondi, per sembrare un uso normale). Fatto quando: un brano col cuore nell'app compare nei "Mi piace" di YouTube Music.
+- [ ] **12. Scopri.** Dai brani e artisti preferiti si prendono le loro radio, si tolgono i brani già ascoltati e si mettono in cima quelli che compaiono in più radio. Si rinnova ogni settimana. Fatto quando: ogni lunedì c'è una lista di brani mai sentiti che mi piacciono.
+
 ## Rischi e limiti noti
 
+- **InnerTube (tappe 7-12):** come yt-dlp è un'interfaccia non ufficiale, ma qui non basta aggiornare yt-dlp: se Google la cambia, il codice va aggiustato a mano.
+- **Download e account:** i download restano senza cookie, quindi non si legano all'account; il rischio di limitazioni viene da tante richieste in poco tempo, non dai "Mi piace".
 - **API non ufficiali:** YouTube cambia spesso il suo funzionamento interno. Quando qualcosa smette di funzionare, di solito basta aggiornare yt-dlp.
 - **Velocità:** yt-dlp su Android impiega 2-5 secondi per ogni ricerca o mix.
 - **Login nella WebView:** a volte Google lo rifiuta con il messaggio "questo browser potrebbe non essere sicuro". Ci sono soluzioni, da vedere alla tappa 5.

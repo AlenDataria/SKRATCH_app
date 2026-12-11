@@ -13,6 +13,8 @@ App Android personale per un solo telefono, installata via USB (niente Play Stor
 - youtubedl-android (yt-dlp) per ricerca (`ytsearch20:<testo>`), mix (`RD<videoId>`) e download
 - Media3 (ExoPlayer + MediaSession) per la riproduzione
 - WebView per il login Google (solo alla tappa 5)
+- InnerTube di YouTube Music chiamato direttamente (HttpURLConnection + org.json, nessuna libreria) dalla tappa 7
+- Coil per le copertine (dalla tappa 9)
 
 ## Regole
 

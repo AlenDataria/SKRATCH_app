@@ -71,18 +71,6 @@ object YouTube {
         "-I", ":50",
     )
 
-    // The signed-in home page; its mixes are "My Mix" and the ones YouTube picks for the account.
-    fun homeMixes(context: Context): List<MixRef> {
-        init(context)
-        val request = YoutubeDLRequest(":ytrec").apply {
-            addOption("--cookies", Account.cookieFile(context).absolutePath)
-            addOption("--flat-playlist")
-            addOption("-J")
-            addOption("-I", ":60")
-        }
-        return parseHomeMixes(YoutubeDL.getInstance().execute(request).out)
-    }
-
     // ExoPlayer reopens the stream on seeks and retries, so each song is looked up once (~3-5 s).
     // shortcut: YouTube's stream URLs expire after ~6 h, so a song paused that long fails to resume; add an expiry if that bites.
     private val streamUrls = ConcurrentHashMap<String, String>()
@@ -191,29 +179,6 @@ data class MixRef(
         // A song's mix is the playlist RD + its id.
         fun of(song: Song) = MixRef("Mix di: ${song.title}", "RD${song.id}", song.id)
     }
-}
-
-fun parseHomeMixes(json: String): List<MixRef> {
-    val entries = JSONObject(json).optJSONArray("entries") ?: return emptyList()
-    return (0 until entries.length()).map { entries.getJSONObject(it) }
-        .filter { it.optString("id").startsWith("RD") } // the rest of the home is videos and playlists
-        .map { e ->
-            val id = e.getString("id")
-            // Video ids are 11 characters: RDMM<id> is "My Mix", RD<id> a song's mix.
-            val seed = when {
-                id.length == 15 && id.startsWith("RDMM") -> id.drop(4)
-                id.length == 13 -> id.drop(2)
-                else -> null
-            }
-            MixRef(
-                title = if (id.startsWith("RDMM")) "Il mio mix" else e.text("title"),
-                listId = id,
-                seedId = seed,
-                thumbnailUrl = seed?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
-                    ?: e.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url"),
-            )
-        }
-        .sortedByDescending { it.listId.startsWith("RDMM") }
 }
 
 // How songs are saved in the app's JSON files (downloads, history, playlists).

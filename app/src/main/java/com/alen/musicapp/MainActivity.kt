@@ -616,7 +616,7 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
     var error by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
     val loggedIn by Account.loggedIn.collectAsState()
-    val mixes by Home.mixes.collectAsState()
+    val shelves by Home.shelves.collectAsState()
     val mixesLoading by Home.loading.collectAsState()
     val mixesError by Home.error.collectAsState()
     val history by History.songs.collectAsState()
@@ -708,7 +708,7 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
                     val hint = when {
                         !loggedIn -> "Accedi dalla pagina Account (scorri a sinistra) per vedere i mix per te."
                         mixesError != null -> "Errore: $mixesError"
-                        mixes?.isEmpty() == true -> "Nessun mix trovato. Se dura, esci e rientra dalla pagina Account."
+                        shelves?.isEmpty() == true -> "Nessun mix trovato. Se dura, esci e rientra dalla pagina Account."
                         else -> null
                     }
                     if (mixesLoading) CircularProgressIndicator(Modifier.padding(16.dp))
@@ -721,11 +721,17 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenPlay
                     }
                 }
                 if (loggedIn) {
-                    items(mixes.orEmpty(), key = { it.listId }) { mix ->
-                        MixRow(mix, onClick = {
-                            focusManager.clearFocus()
-                            onOpenMix(mix)
-                        })
+                    // The same mix can be in two rows, so keys use positions.
+                    shelves.orEmpty().forEachIndexed { s, shelf ->
+                        item(key = "shelf-$s") {
+                            Text(shelf.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                        }
+                        itemsIndexed(shelf.items, key = { i, _ -> "shelf-$s-$i" }) { _, item ->
+                            MixRow(item.ref, subtitle = item.subtitle, onClick = {
+                                focusManager.clearFocus()
+                                onOpenMix(item.ref)
+                            })
+                        }
                     }
                 }
             } else {
