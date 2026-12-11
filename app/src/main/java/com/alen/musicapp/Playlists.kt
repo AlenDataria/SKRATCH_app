@@ -44,6 +44,13 @@ object Playlists {
         return playlist
     }
 
+    /** Makes a playlist with a fixed id (e.g. the liked songs) if it isn't there yet; it goes first in the list. */
+    @Synchronized
+    fun ensure(context: Context, id: String, name: String) {
+        load(context)
+        if (_all.value.none { it.id == id }) change(context) { listOf(Playlist(id, name, virtual = true, songs = emptyList())) + it }
+    }
+
     @Synchronized
     fun rename(context: Context, id: String, name: String) = change(context) { list ->
         list.map { if (it.id == id) it.copy(name = name.trim()) else it }

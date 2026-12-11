@@ -83,7 +83,17 @@ Decise l'11 dicembre 2026. L'algoritmo non lo costruiamo noi: leggiamo quello di
   - [x] Conteggio degli ascolti in `play_stats.json`: ascoltato = almeno 30 s di riproduzione vera (le pause non contano), saltato = "avanti" prima dei 30 s. Al primo avvio i 50 brani della cronologia valgono un ascolto. Provato col simulatore dei tasti multimediali (`adb shell cmd media_session dispatch`): i tre casi tornano.
   - [x] Daily Mix 1-4 nella Home, rifatti una volta al giorno (`daily_mixes.json`): gli 8 artisti più ascoltati, raggruppati per nome con gli "artisti simili" di YouTube Music (gli id dei canali dei brani spesso non coincidono con quelli delle pagine artista), brani preferiti alternati alle radio lette con `next` (~1,5 s per 50 brani). Tenuti solo i mix con almeno 15 brani.
 - [ ] **11. I segnali dei gusti.** Cuore "Mi piace" che arriva anche all'account YouTube, conteggio di ascolti e brani saltati, ascolti mandati alla cronologia YouTube (uno per brano, dopo almeno 30 secondi, per sembrare un uso normale). Fatto quando: un brano col cuore nell'app compare nei "Mi piace" di YouTube Music.
+  - Scritta l'11 dicembre: cuore nel player e nel menu ⋮; i "Mi piace" sono la playlist virtuale "Brani che ti piacciono" (id `liked`) e, con l'accesso fatto, vanno all'account con `like/like` e `like/removelike`. Gli ascolti di almeno 30 s vanno alla cronologia di YouTube con yt-dlp `--mark-watched` (uno alla volta in background, 3-40 s). Simulato: l'app registra l'invio alla cronologia senza errori. Da confermare sul telefono: il brano col cuore compare nei "Mi piace" di YouTube Music e quelli ascoltati nella cronologia.
 - [ ] **12. Scopri.** Dai brani e artisti preferiti si prendono le loro radio, si tolgono i brani già ascoltati e si mettono in cima quelli che compaiono in più radio. Si rinnova ogni settimana. Fatto quando: ogni lunedì c'è una lista di brani mai sentiti che mi piacciono.
+  - Scritta e simulata l'11 dicembre: 10 brani di partenza (prima i "Mi piace", poi i più ascoltati), le loro radio lette con `next`, tolti i brani già sentiti, saltati o piaciuti; in cima quelli presenti in più radio, al massimo 2 per artista; 30 brani in `discover.json`, rifatti ogni settimana (lunedì). Nella Home la riga "Fatti per te" (Scopri + Daily Mix). Da confermare: i brani piacciono?
+
+## Rifiniture fatte dopo la tappa 10
+
+- Mix, album e playlist si aprono con `next` di YouTube Music (<1 s) invece di yt-dlp (~5 s), che resta come riserva se la risposta è vuota. Solo la prima pagina (24-50 brani).
+- Colore della copertina: media vera del quadrato centrale (prima si rimpiccioliva a 1 pixel, che legge solo pochi pixel).
+- Pagine artista tenute in memoria finché l'app è aperta: tornare all'artista precedente è immediato.
+- Home: dopo la prima pagina si leggono fino a 3 pagine in più (11 righe invece di 6-10).
+- Registro dell'app: `adb logcat -s MusicApp` mostra righe della Home, Scopri, "Mi piace" e cronologia mandati a YouTube.
 
 ## Rischi e limiti noti
 

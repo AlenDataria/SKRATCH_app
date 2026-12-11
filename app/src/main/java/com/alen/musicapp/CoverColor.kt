@@ -24,9 +24,22 @@ fun coverColor(videoId: String?, fallback: Color): Color {
         // mqdefault has no black bars, which would darken the average.
         val request = ImageRequest.Builder(context).data("https://i.ytimg.com/vi/$videoId/mqdefault.jpg").allowHardware(false).build()
         val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: return@produceState
-        value = Color(darkVivid(Bitmap.createScaledBitmap(bitmap, 1, 1, true).getPixel(0, 0)))
+        value = Color(darkVivid(averageOfCentre(bitmap)))
     }
     return animateColorAsState(found ?: fallback, label = "cover").value
+}
+
+// The average of the centre square, the part the square covers show. Scaling straight to 1 pixel would only
+// sample a few pixels near the middle, which gave colours unlike the cover.
+private fun averageOfCentre(bitmap: Bitmap): Int {
+    val side = minOf(bitmap.width, bitmap.height)
+    val square = Bitmap.createBitmap(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side)
+    val small = Bitmap.createScaledBitmap(square, 24, 24, true)
+    val pixels = IntArray(24 * 24).also { small.getPixels(it, 0, 24, 0, 0, 24, 24) }
+    val r = pixels.sumOf { (it shr 16) and 0xFF } / pixels.size
+    val g = pixels.sumOf { (it shr 8) and 0xFF } / pixels.size
+    val b = pixels.sumOf { it and 0xFF } / pixels.size
+    return android.graphics.Color.rgb(r, g, b)
 }
 
 // Same hue, a bit more saturated, and dark: an average colour is usually a dull grey-brown.

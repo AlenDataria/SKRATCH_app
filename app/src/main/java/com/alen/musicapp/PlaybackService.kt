@@ -2,6 +2,8 @@ package com.alen.musicapp
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
+import java.util.concurrent.Executors
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
@@ -26,6 +28,7 @@ import java.io.IOException
 // Plays in the background and gives the notification, lock-screen and headphone controls.
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val historyQueue = Executors.newSingleThreadExecutor()
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -73,7 +76,15 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 current?.let { song ->
                     val ms = listenedNow()
-                    if (ms >= PlayStats.LISTENED_MS) PlayStats.played(this@PlaybackService, song)
+                    if (ms >= PlayStats.LISTENED_MS) {
+                        PlayStats.played(this@PlaybackService, song)
+                        // One at a time, in the background: a yt-dlp call per song heard.
+                        historyQueue.execute {
+                            runCatching { YouTube.markWatched(this@PlaybackService, song.id) }
+                                .onSuccess { Log.i(TAG, "Nella cronologia di YouTube: ${song.title}") }
+                                .onFailure { Log.w(TAG, "Cronologia di YouTube non aggiornata: ${song.title}", it) }
+                        }
+                    }
                     // SEEK is the user moving on (next, or tapping another song in the queue), not the song ending.
                     else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) PlayStats.skipped(this@PlaybackService, song)
                 }

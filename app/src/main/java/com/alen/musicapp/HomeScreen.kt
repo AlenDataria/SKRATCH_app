@@ -47,6 +47,7 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
     val error by Home.error.collectAsState()
     val history by History.songs.collectAsState()
     val dailyMixes by DailyMixes.mixes.collectAsState()
+    val discover by DailyMixes.discover.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
@@ -67,9 +68,10 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
                 items(history.take(20)) { song -> Cover(song.thumbnailUrl, song.title, song.artist) { onPlay(song) } }
             }
         }
-        if (dailyMixes.isNotEmpty()) {
-            carousel("I tuoi Daily Mix") {
-                items(dailyMixes) { mix -> Cover(mix.ref.thumbnailUrl, mix.ref.title, mix.artists) { onOpenMix(mix.ref) } }
+        val madeForYou = listOfNotNull(discover) + dailyMixes
+        if (madeForYou.isNotEmpty()) {
+            carousel("Fatti per te") {
+                items(madeForYou) { mix -> Cover(mix.ref.thumbnailUrl, mix.ref.title, mix.artists) { onOpenMix(mix.ref) } }
             }
         }
         item {

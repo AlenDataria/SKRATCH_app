@@ -6,6 +6,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import android.util.Log
 
 /**
  * A card on YouTube Music: a mix, playlist, album or song, opened as a list of songs, or an artist, opened as their page.
@@ -52,7 +54,20 @@ object YouTubeMusic {
     }
 
     // Blocking: call from a background thread.
-    fun home(context: Context): List<Shelf> = parseHomeShelves(browse(context, "FEmusic_home"))
+    // The first page has ~6-10 rows; up to 3 more pages follow, each a "continuation" of the one before.
+    fun home(context: Context): List<Shelf> {
+        val first = browse(context, "FEmusic_home")
+        val shelves = parseHomeShelves(first).toMutableList()
+        var token = first.at("contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer",
+            "continuations", 0, "nextContinuationData", "continuation") as? String
+        repeat(3) {
+            val next = token?.let { t -> runCatching { call(context, "browse", JSONObject().put("continuation", t)) }.getOrNull() }
+            token = next?.find("nextContinuationData")?.optString("continuation")?.ifEmpty { null }
+            next?.findAll("musicCarouselShelfRenderer")?.mapNotNull(::parseShelf)?.let { shelves += it }
+        }
+        Log.i(TAG, "Home di YouTube Music: ${shelves.size} righe")
+        return shelves
+    }
 
     // What YouTube Music proposes while typing (~0.7 s): the full searches, e.g. "lucio dalla la sera dei miracoli".
     fun suggestions(context: Context, input: String): List<String> =
@@ -72,8 +87,21 @@ object YouTubeMusic {
         call(context, "next", JSONObject().put("playlistId", mix.listId).apply { mix.seedId?.let { put("videoId", it) } })
     )
 
+    /** The songs of any mix, album or playlist: YouTube Music's queue (<1 s), or yt-dlp (~5 s) if that comes back empty. */
+    // shortcut: the queue's first page only (24-50 songs, like yt-dlp's 50 before); follow its continuation for longer playlists.
+    fun songs(context: Context, mix: MixRef): List<Song> =
+        runCatching { radio(context, mix) }.getOrDefault(emptyList()).ifEmpty { YouTube.mix(context, mix) }
+
+    // The account's like on YouTube Music (needs the login cookies).
+    fun like(context: Context, videoId: String, liked: Boolean) {
+        call(context, if (liked) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("videoId", videoId)))
+    }
+
     // The artist's page is the browse page of their channel id, the same id YouTube uses.
-    fun artist(context: Context, channelId: String): ArtistPage = parseArtistPage(browse(context, channelId))
+    // Kept while the app runs, so going back to an artist (or the Daily Mixes reading them) is instant.
+    fun artist(context: Context, channelId: String): ArtistPage = artists.getOrPut(channelId) { parseArtistPage(browse(context, channelId)) }
+
+    private val artists = ConcurrentHashMap<String, ArtistPage>()
 
     private fun browse(context: Context, browseId: String, params: String? = null) =
         call(context, "browse", JSONObject().put("browseId", browseId).apply { params?.let { put("params", it) } })

@@ -1,6 +1,7 @@
 package com.alen.musicapp
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -14,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -29,38 +31,69 @@ object DailyMixes {
     private const val TOP_ARTISTS = 8
     private const val SONGS = 50
     private const val MIN_SONGS = 15
+    private const val DISCOVER_SEEDS = 10
 
     private val _mixes = MutableStateFlow<List<DailyMix>>(emptyList())
     val mixes: StateFlow<List<DailyMix>> = _mixes.asStateFlow()
+
+    private val _discover = MutableStateFlow<DailyMix?>(null)
+    /** "Scopri la settimana": songs never heard, remade every Monday. */
+    val discover: StateFlow<DailyMix?> = _discover.asStateFlow()
 
     private var refreshing = false
 
     private fun file(context: Context) = File(context.filesDir, "daily_mixes.json")
 
+    private fun discoverFile(context: Context) = File(context.filesDir, "discover.json")
+
     private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
-    /** Shows today's mixes, making them first if the saved ones are from another day (needs the network, ~5-10 s). */
+    // Weeks start on Monday, as in Italy: "2026-W50".
+    private fun week() = Calendar.getInstance().apply {
+        firstDayOfWeek = Calendar.MONDAY
+        minimalDaysInFirstWeek = 4
+    }.let { "${it.weekYear}-W${it.get(Calendar.WEEK_OF_YEAR)}" }
+
+    /**
+     * Shows the saved mixes at once, then remakes the Daily Mixes if they are from another day and Scopri
+     * if it is from another week (needs the network, ~5-15 s). Yesterday's are better than nothing meanwhile.
+     */
     fun refresh(context: Context, scope: CoroutineScope) {
         if (refreshing) return
         refreshing = true
         scope.launch(Dispatchers.IO) {
             try {
-                val saved = runCatching { JSONObject(file(context).readText()) }.getOrNull()
-                // Yesterday's are better than nothing while today's are made; a broken file is just remade.
-                saved?.let { runCatching { load(it) }.getOrNull() }?.let { _mixes.value = it }
-                if (saved?.optString("day") != today()) {
-                    val made = build(context)
-                    if (made.isNotEmpty()) {
-                        _mixes.value = made
-                        file(context).writeText(save(made).toString())
-                    }
-                }
-            } catch (e: Exception) {
-                // No network or YouTube changed: keep what is shown, try again at the next start.
+                renew(context, file(context), today(), { _mixes.value = it }) { build(context) }
+                renew(context, discoverFile(context), week(), { _discover.value = it.firstOrNull() }) { listOfNotNull(buildDiscover(context)) }
             } finally {
                 refreshing = false
             }
         }
+    }
+
+    // A broken file is just remade; no network or a YouTube change keeps what is shown, and retries at the next start.
+    private suspend fun renew(context: Context, file: File, period: String, show: (List<DailyMix>) -> Unit, make: suspend () -> List<DailyMix>) {
+        val saved = runCatching { JSONObject(file.readText()) }.getOrNull()
+        saved?.let { runCatching { load(it) }.getOrNull() }?.let(show)
+        if (saved?.optString("day") == period) return
+        val made = runCatching { make() }.getOrElse { Log.w(TAG, "Mix non rifatti: ${file.name}", it); return }
+        if (made.isEmpty()) return
+        show(made)
+        file.writeText(save(made, period).toString())
+    }
+
+    private suspend fun buildDiscover(context: Context): DailyMix? = coroutineScope {
+        PlayStats.load(context)
+        Playlists.load(context)
+        val stats = PlayStats.all.value.values
+        val liked = Likes.songs(Playlists.all.value)
+        // Seeds: the songs loved most, the newest likes first, then the most listened.
+        val seeds = (liked.reversed() + stats.sortedByDescending { it.plays - it.skips / 2.0 }.map { it.song }).distinctBy { it.id }.take(DISCOVER_SEEDS)
+        val radios = seeds.map { async { runCatching { YouTubeMusic.radio(context, MixRef.of(it)) }.getOrDefault(emptyList()) } }.awaitAll()
+        val songs = rankDiscoveries(radios, known = stats.map { it.song.id }.toSet() + liked.map { it.id })
+        Log.i(TAG, "Scopri: ${seeds.size} brani di partenza, ${songs.size} brani nuovi")
+        if (songs.size < MIN_SONGS) null
+        else DailyMix(MixRef("Scopri la settimana", "discover", null, songs.first().thumbnailUrl, songs), "Brani nuovi per te, ogni lunedì")
     }
 
     private suspend fun build(context: Context): List<DailyMix> = coroutineScope {
@@ -90,7 +123,7 @@ object DailyMixes {
         }.filter { it.ref.songs.orEmpty().size >= MIN_SONGS } // an artist with no radio (e.g. a meditation channel) makes no real mix
     }
 
-    private fun save(mixes: List<DailyMix>) = JSONObject().put("day", today()).put("mixes", JSONArray(mixes.map {
+    private fun save(mixes: List<DailyMix>, period: String) = JSONObject().put("day", period).put("mixes", JSONArray(mixes.map {
         JSONObject().put("title", it.ref.title).put("id", it.ref.listId).put("cover", it.ref.thumbnailUrl)
             .put("artists", it.artists).put("songs", it.ref.songs.orEmpty().toJsonArray())
     }))
@@ -118,6 +151,18 @@ fun groupArtists(artists: List<String>, similar: Map<String, Set<String>>, maxGr
         }
     }
     return groups
+}
+
+/**
+ * Scopri's ranking: songs not [known] (heard, skipped or liked), those found in more radios first (close to more of
+ * the user's tastes; ties keep the radios' order), at most [perArtist] per artist so one artist can't take over.
+ */
+fun rankDiscoveries(radios: List<List<Song>>, known: Set<String>, perArtist: Int = 2, size: Int = 30): List<Song> {
+    val found = radios.flatMap { radio -> radio.distinctBy { it.id } }.filter { it.id !in known }.groupBy { it.id }
+    val perArtistSoFar = mutableMapOf<String, Int>()
+    return found.values.sortedByDescending { it.size }.map { it.first() }
+        .filter { song -> perArtistSoFar.merge(song.artist.lowercase(), 1, Int::plus)!! <= perArtist }
+        .take(size)
 }
 
 /** One from each list in turn (a, b, c, a, b, c…), until all are used up. */

@@ -47,6 +47,20 @@ object YouTube {
         "-I", ":50",
     )
 
+    // Puts a song in the account's YouTube history (yt-dlp's --mark-watched, ~3-5 s), so YouTube's own suggestions
+    // (home, Supermix) learn from what is heard in the app. Only when signed in; streaming itself stays anonymous.
+    fun markWatched(context: Context, videoId: String) {
+        val cookies = accountCookies(context) ?: return
+        init(context)
+        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
+            addOption("--cookies", cookies.absolutePath)
+            addOption("--mark-watched")
+            addOption("--simulate")
+            addOption("--no-playlist")
+        }
+        YoutubeDL.getInstance().execute(request)
+    }
+
     // ExoPlayer reopens the stream on seeks and retries, so each song is looked up once (~3-5 s).
     // shortcut: YouTube's stream URLs expire after ~6 h, so a song paused that long fails to resume; add an expiry if that bites.
     private val streamUrls = ConcurrentHashMap<String, String>()

@@ -21,6 +21,19 @@ class DailyMixesTest {
     }
 
     @Test
+    fun discoveriesSkipKnownSongsAndRankByRadiosFoundIn() {
+        fun song(id: String, artist: String) = Song(id, id, artist, null, "")
+        val radios = listOf(
+            listOf(song("heard", "A"), song("x", "B"), song("y", "C")),
+            listOf(song("y", "C"), song("z", "A"), song("x", "B")),
+            listOf(song("y", "C"), song("w", "C"), song("v", "C")),
+        )
+        // y is in 3 radios, x in 2, then the rest in radio order; "heard" is known; C has only 2 places (y, w), so v is out.
+        val ranked = rankDiscoveries(radios, known = setOf("heard"), perArtist = 2)
+        assertEquals(listOf("y", "x", "z", "w"), ranked.map { it.id })
+    }
+
+    @Test
     fun interleavesUntilAllAreUsed() {
         assertEquals(listOf(1, 10, 2, 20, 3), interleave(listOf(listOf(1, 2, 3), listOf(10, 20))))
         assertEquals(emptyList<Int>(), interleave(emptyList<List<Int>>()))

@@ -342,7 +342,7 @@ class MainActivity : ComponentActivity() {
     private fun playWithMix(song: Song) {
         play(listOf(song), 0)
         lifecycleScope.launch {
-            val mix = runCatching { withContext(Dispatchers.IO) { YouTube.mix(applicationContext, MixRef.of(song)) } }.getOrNull() ?: return@launch
+            val mix = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.songs(applicationContext, MixRef.of(song)) } }.getOrNull() ?: return@launch
             val player = controller ?: return@launch
             // Skip if another song was picked meanwhile; the mix starts with the song itself.
             if (player.mediaItemCount == 1 && player.currentMediaItem?.mediaId == song.id) {
@@ -489,19 +489,25 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(24.dp))
-            Text(ui.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-            // The artist's name opens their page, once the player shows it (not while loading or on errors).
-            val artistChannel = ui.channelId?.takeIf { ui.status == ui.artist }
-            Text(
-                ui.status,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (ui.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clickable(enabled = artistChannel != null) {
-                    artistChannel?.let { actions.openArtist(Artist(it, ui.artist)) }
-                },
-            )
+            // Title and artist on the left, the heart on the right, like Spotify's player.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(ui.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // The artist's name opens their page, once the player shows it (not while loading or on errors).
+                    val artistChannel = ui.channelId?.takeIf { ui.status == ui.artist }
+                    Text(
+                        ui.status,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (ui.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = artistChannel != null) {
+                            artistChannel?.let { actions.openArtist(Artist(it, ui.artist)) }
+                        },
+                    )
+                }
+                player.currentMediaItem?.let { LikeButton(it.toSong()) }
+            }
             Spacer(Modifier.height(16.dp))
             val lineColors = SliderDefaults.colors(
                 activeTrackColor = Color.White,
@@ -688,7 +694,7 @@ fun MixScreen(mix: MixRef, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit
     BackHandler(enabled = backEnabled, onBack = onBack)
     LaunchedEffect(mix) {
         try {
-            songs = mix.songs ?: withContext(Dispatchers.IO) { YouTube.mix(context, mix) }
+            songs = mix.songs ?: withContext(Dispatchers.IO) { YouTubeMusic.songs(context, mix) }
         } catch (e: Exception) {
             error = (e.message ?: e.toString()).take(300)
         }

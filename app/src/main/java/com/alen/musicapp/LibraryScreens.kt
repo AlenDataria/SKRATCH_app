@@ -115,6 +115,7 @@ fun SongsMenu(songs: List<Song>, extra: List<MenuEntry> = emptyList(), onDone: (
     val context = LocalContext.current.applicationContext
     val actions = LocalSongActions.current
     val downloaded by Downloads.songs.collectAsState()
+    val playlists by Playlists.all.collectAsState()
     var open by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var pickPlaylist by remember { mutableStateOf(false) }
@@ -142,6 +143,10 @@ fun SongsMenu(songs: List<Song>, extra: List<MenuEntry> = emptyList(), onDone: (
                     modifier = Modifier.fillMaxWidth().clickable { open = false; action() }.padding(horizontal = 24.dp, vertical = 14.dp),
                 )
 
+                songs.singleOrNull()?.let { song ->
+                    val liked = Likes.isLiked(playlists, song.id)
+                    Entry(if (liked) "Togli da Mi piace" else "Mi piace") { Likes.set(context, song, !liked); onDone() }
+                }
                 Entry("Riproduci dopo") { actions.playNext(songs); onDone() }
                 Entry("Aggiungi in coda") { actions.addToQueue(songs); onDone() }
                 Entry("Aggiungi a playlist…") { pickPlaylist = true }
