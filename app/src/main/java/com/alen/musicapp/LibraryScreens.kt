@@ -2,28 +2,41 @@ package com.alen.musicapp
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +54,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,6 +108,8 @@ val LocalSelection = staticCompositionLocalOf<Selection> { error("Selection not 
 @Composable
 fun SongMenu(song: Song, extra: List<MenuEntry> = emptyList()) = SongsMenu(listOf(song), extra)
 
+/** The ⋮ button and its menu, a panel rising from the bottom like Spotify's, with the song on top. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongsMenu(songs: List<Song>, extra: List<MenuEntry> = emptyList(), onDone: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
@@ -101,23 +120,39 @@ fun SongsMenu(songs: List<Song>, extra: List<MenuEntry> = emptyList(), onDone: (
     var pickPlaylist by remember { mutableStateOf(false) }
     val onPhone = songs.filter { s -> downloaded.any { it.id == s.id } }
 
-    Box {
-        IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_more_vert), "Altre azioni") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            @Composable
-            fun Entry(label: String, action: () -> Unit) =
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; action() })
+    IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_more_vert), "Altre azioni") }
+    if (open) {
+        ModalBottomSheet(onDismissRequest = { open = false }) {
+            Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    songs.singleOrNull()?.let { RemoteImage(listOf(it.thumbnailUrl), Modifier.size(48.dp).clip(RoundedCornerShape(4.dp))) }
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(songs.singleOrNull()?.title ?: "${songs.size} brani", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        songs.singleOrNull()?.let {
+                            Text(it.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            Entry("Riproduci dopo") { actions.playNext(songs); onDone() }
-            Entry("Aggiungi in coda") { actions.addToQueue(songs); onDone() }
-            Entry("Aggiungi a playlist…") { pickPlaylist = true }
-            if (songs.size == 1) Entry("Apri il mix") { actions.openMix(songs[0]); onDone() }
-            songs.singleOrNull()?.channelId?.let { id ->
-                Entry("Vai all'artista") { actions.openArtist(Artist(id, songs[0].artist)); onDone() }
+                @Composable
+                fun Entry(label: String, action: () -> Unit) = Text(
+                    label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth().clickable { open = false; action() }.padding(horizontal = 24.dp, vertical = 14.dp),
+                )
+
+                Entry("Riproduci dopo") { actions.playNext(songs); onDone() }
+                Entry("Aggiungi in coda") { actions.addToQueue(songs); onDone() }
+                Entry("Aggiungi a playlist…") { pickPlaylist = true }
+                if (songs.size == 1) Entry("Apri il mix") { actions.openMix(songs[0]); onDone() }
+                songs.singleOrNull()?.channelId?.let { id ->
+                    Entry("Vai all'artista") { actions.openArtist(Artist(id, songs[0].artist)); onDone() }
+                }
+                if (onPhone.size < songs.size) Entry("Scarica") { Downloads.enqueue(context, songs); onDone() }
+                if (onPhone.isNotEmpty()) Entry("Elimina download") { confirmDelete = true }
+                extra.forEach { e -> Entry(e.label) { e.onClick(songs); onDone() } }
             }
-            if (onPhone.size < songs.size) Entry("Scarica") { Downloads.enqueue(context, songs); onDone() }
-            if (onPhone.isNotEmpty()) Entry("Elimina download") { confirmDelete = true }
-            extra.forEach { e -> Entry(e.label) { e.onClick(songs); onDone() } }
         }
     }
     if (confirmDelete) {
@@ -133,7 +168,7 @@ fun SongsMenu(songs: List<Song>, extra: List<MenuEntry> = emptyList(), onDone: (
     if (pickPlaylist) AddToPlaylistDialog(songs, onDismiss = { pickPlaylist = false }, onAdded = onDone)
 }
 
-/** Shown instead of the tabs while songs are selected. */
+/** Shown at the top while songs are selected. */
 @Composable
 fun SelectionBar(selection: Selection) {
     Surface(tonalElevation = 3.dp) {
@@ -172,9 +207,7 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit, onAdded: () ->
         title = { Text("Aggiungi a playlist") },
         text = {
             LazyColumn {
-                items(playlists, key = { it.id }) { p ->
-                    VhsLabel(p.name, p.label, Modifier.padding(vertical = 4.dp).clickable { addTo(p) }, detail = if (p.virtual) "streaming" else "offline")
-                }
+                items(playlists, key = { it.id }) { p -> PlaylistRow(p, onClick = { addTo(p) }) }
                 item {
                     TextButton(onClick = { newVirtual = false }) { IconLabel(R.drawable.ic_add, "Nuova playlist") }
                     TextButton(onClick = { newVirtual = true }) { IconLabel(R.drawable.ic_add, "Nuova playlist virtuale") }
@@ -204,22 +237,69 @@ fun NameDialog(title: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit
     )
 }
 
+/** A playlist in a list: its first song's cover, the name and what kind it is. */
 @Composable
 fun PlaylistRow(playlist: Playlist, onClick: () -> Unit) {
-    // Stacked with a small gap, like tapes on a shelf.
-    VhsLabel(playlist.name, playlist.label, Modifier.padding(vertical = 4.dp).clickable(onClick = onClick), detail = "${playlist.songs.size}")
-}
-
-/** The list of playlists of one kind with a "+ Nuova" button, for the Library and Search pages. */
-fun LazyListScope.playlistSection(title: String, playlists: List<Playlist>, onNew: () -> Unit, onOpen: (Playlist) -> Unit) {
-    item {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onNew) { IconLabel(R.drawable.ic_add, "Nuova") }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        PlaylistCover(playlist, Modifier.size(56.dp))
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(playlist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                (if (playlist.virtual) "Playlist virtuale" else "Playlist") + " · ${playlist.songs.size} brani",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
-    items(playlists, key = { "p-${it.id}" }) { PlaylistRow(it, onClick = { onOpen(it) }) }
 }
+
+// The first song's cover; an empty playlist shows a music icon instead.
+@Composable
+private fun PlaylistCover(playlist: Playlist, modifier: Modifier) {
+    val first = playlist.songs.firstOrNull()
+    if (first != null) RemoteImage(listOf(first.thumbnailUrl), modifier.clip(RoundedCornerShape(4.dp)))
+    else Box(modifier.clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_queue_music), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * Top of a playlist, mix or album page, like Spotify's: a big cover over its colour, the title,
+ * then the page's own buttons on the left and shuffle and a round play button on the right.
+ */
+@Composable
+fun ListHeader(
+    cover: @Composable (Modifier) -> Unit,
+    colorOf: String?,
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    onPlay: (() -> Unit)?,
+    onShuffle: (() -> Unit)?,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val background = MaterialTheme.colorScheme.background
+    val color = coverColor(colorOf, background)
+    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(color, background))).padding(horizontal = 16.dp)) {
+        IconButton(onClick = onBack, Modifier.offset(x = (-12).dp)) { Icon(painterResource(R.drawable.ic_arrow_back), "Indietro") }
+        cover(Modifier.align(Alignment.CenterHorizontally).size(220.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 16.dp))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+            actions()
+            Spacer(Modifier.weight(1f))
+            onShuffle?.let { IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_shuffle), "Casuale") } }
+            onPlay?.let { PlayCircle(onClick = it) }
+        }
+    }
+}
+
+/** Spotify's round play button, in the accent colour. */
+@Composable
+fun PlayCircle(onClick: () -> Unit) =
+    FilledIconButton(onClick = onClick, shape = CircleShape, modifier = Modifier.size(56.dp)) {
+        Icon(painterResource(R.drawable.ic_play_arrow), "Riproduci", Modifier.size(32.dp))
+    }
 
 @Composable
 fun PlaylistScreen(
@@ -233,48 +313,46 @@ fun PlaylistScreen(
     val playlist = playlists.firstOrNull { it.id == id }
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var choosingLabel by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     BackHandler(enabled = backEnabled, onBack = onBack)
     if (playlist == null) return // just deleted
-    if (choosingLabel) {
-        VhsStyleDialog(playlist.name, playlist.label, onPick = { Playlists.setLabel(context, id, it) }, onDismiss = { choosingLabel = false })
-    }
+    val songs = playlist.songs
 
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            TextButton(onClick = onBack) { IconLabel(R.drawable.ic_arrow_back, "Indietro") }
-            VhsLabel(playlist.name, playlist.label, Modifier.clickable { choosingLabel = true }, height = 56.dp)
-            Text(
-                "${playlist.songs.size} brani · " + (if (playlist.virtual) "virtuale, in streaming" else "scaricata, anche offline") +
-                    " · tocca l'etichetta per cambiarla",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val songs = playlist.songs
-                TextButton(onClick = { onPlay(songs, 0) }, enabled = songs.isNotEmpty()) { IconLabel(R.drawable.ic_play_arrow, "Riproduci") }
-                // Shuffled here, not by the player, so songs added to the queue still play next.
-                TextButton(onClick = { onPlay(songs.shuffled(), 0) }, enabled = songs.isNotEmpty()) { IconLabel(R.drawable.ic_shuffle, "Casuale") }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { renaming = true }) { Text("Rinomina") }
-                IconButton(onClick = { confirmDelete = true }) {
-                    Icon(painterResource(R.drawable.ic_delete), "Elimina la playlist", tint = MaterialTheme.colorScheme.error)
+        LazyColumn {
+            item {
+                ListHeader(
+                    cover = { PlaylistCover(playlist, it) },
+                    colorOf = songs.firstOrNull()?.id,
+                    title = playlist.name,
+                    subtitle = "${songs.size} brani · " + if (playlist.virtual) "virtuale, in streaming" else "scaricata, anche offline",
+                    onBack = onBack,
+                    onPlay = { onPlay(songs, 0) }.takeIf { songs.isNotEmpty() },
+                    // Shuffled here, not by the player, so songs added to the queue still play next.
+                    onShuffle = { onPlay(songs.shuffled(), 0) }.takeIf { songs.isNotEmpty() },
+                ) {
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more_vert), "Altre azioni") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Rinomina") }, onClick = { menu = false; renaming = true })
+                            DropdownMenuItem(text = { Text("Elimina la playlist", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirmDelete = true })
+                        }
+                    }
                 }
             }
-            if (playlist.songs.isEmpty()) {
-                Text(
-                    "Ancora vuota: aggiungi brani dal menu ⋮ → \"Aggiungi a playlist…\".",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp),
-                )
+            if (songs.isEmpty()) {
+                item {
+                    Text(
+                        "Ancora vuota: aggiungi brani dal menu ⋮ → \"Aggiungi a playlist…\".",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
-            LazyColumn {
-                val removeEntry = listOf(MenuEntry("Rimuovi dalla playlist") { songs -> songs.forEach { Playlists.remove(context, id, it.id) } })
-                itemsIndexed(playlist.songs, key = { _, s -> s.id }) { i, s ->
-                    SongRow(s, onClick = { onPlay(playlist.songs, i) }, selectionExtra = removeEntry, trailing = {
-                        DownloadButton(s)
-                        SongMenu(s, extra = removeEntry)
-                    })
+            val removeEntry = listOf(MenuEntry("Rimuovi dalla playlist") { picked -> picked.forEach { Playlists.remove(context, id, it.id) } })
+            itemsIndexed(songs, key = { _, s -> s.id }) { i, s ->
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SongRow(s, onClick = { onPlay(songs, i) }, selectionExtra = removeEntry, trailing = { SongMenu(s, extra = removeEntry) })
                 }
             }
         }
@@ -315,22 +393,25 @@ fun AccountScreen(onLogin: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val loggedIn by Account.loggedIn.collectAsState()
 
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (loggedIn) {
-                Text("Accesso effettuato", style = MaterialTheme.typography.titleMedium)
-                Button(onClick = {
-                    Account.logout(context)
-                    Home.clear()
-                }, modifier = Modifier.padding(top = 16.dp)) { Text("Esci") }
-            } else {
-                Text(
-                    "Accedi per vedere i tuoi mix personali.\nConsiglio: usa un account Google secondario; i dati di accesso restano solo su questo telefono.",
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(onClick = onLogin, modifier = Modifier.padding(top = 16.dp)) { Text("Accedi") }
-            }
+    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(96.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_person), contentDescription = null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("Account", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            if (loggedIn) "Accesso effettuato con Google: la Home mostra i tuoi mix."
+            else "Accedi per vedere i tuoi mix personali.\nConsiglio: usa un account Google secondario; i dati di accesso restano solo su questo telefono.",
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        if (loggedIn) {
+            Button(onClick = {
+                Account.logout(context)
+                Home.clear()
+            }, modifier = Modifier.padding(top = 24.dp)) { Text("Esci") }
+        } else {
+            Button(onClick = onLogin, modifier = Modifier.padding(top = 24.dp)) { Text("Accedi") }
         }
     }
 }
@@ -342,19 +423,39 @@ fun LibraryScreen(onPlay: (List<Song>, Int) -> Unit, onOpenPlaylist: (Playlist) 
     val progress by Downloads.progress.collectAsState()
     val error by Downloads.error.collectAsState()
     val playlists by Playlists.all.collectAsState()
-    var creating by remember { mutableStateOf(false) }
-    var showAll by rememberSaveable { mutableStateOf(false) }
+    var newMenu by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf<Boolean?>(null) } // which kind is being created: virtual or not
+    var filter by rememberSaveable { mutableIntStateOf(PLAYLISTS) }
     // Worked out from downloads and playlists each time rather than stored, so it can never drift from them.
     val inPlaylists = playlists.filter { !it.virtual }.flatMap { it.songs }.map { it.id }.toSet()
-    val shown = if (showAll) songs else songs.filter { it.id !in inPlaylists }
+    val shown = if (filter == DOWNLOADED) songs else songs.filter { it.id !in inPlaylists }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        playlistSection("Playlist", playlists.filter { !it.virtual }, onNew = { creating = true }, onOpen = onOpenPlaylist)
         item {
-            Text("Brani scaricati", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-            Row {
-                FilterChip(selected = !showAll, onClick = { showAll = false }, label = { Text("Non in playlist") })
-                FilterChip(selected = showAll, onClick = { showAll = true }, label = { Text("Tutti (${songs.size})") }, modifier = Modifier.padding(start = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Text("La tua libreria", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { newMenu = true }) { Icon(painterResource(R.drawable.ic_add), "Nuova playlist") }
+                    DropdownMenu(expanded = newMenu, onDismissRequest = { newMenu = false }) {
+                        DropdownMenuItem(text = { Text("Playlist (scaricata, anche offline)") }, onClick = { newMenu = false; creating = false })
+                        DropdownMenuItem(text = { Text("Playlist virtuale (in streaming)") }, onClick = { newMenu = false; creating = true })
+                    }
+                }
+            }
+            // Spotify's pills: the chosen one is filled with the accent colour.
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(PLAYLISTS to "Playlist", DOWNLOADED to "Scaricati (${songs.size})", NOT_IN_PLAYLIST to "Non in playlist").forEach { (f, label) ->
+                    FilterChip(
+                        selected = filter == f,
+                        onClick = { filter = f },
+                        label = { Text(label) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    )
+                }
             }
             error?.let {
                 Text("Download non riuscito: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
@@ -364,17 +465,31 @@ fun LibraryScreen(onPlay: (List<Song>, Int) -> Unit, onOpenPlaylist: (Playlist) 
                 LinearProgressIndicator(progress = { progress.values.average().toFloat() }, modifier = Modifier.fillMaxWidth())
             }
             val empty = when {
-                songs.isEmpty() && progress.isEmpty() -> "Nessun brano scaricato. Usa il pulsante Scarica o il menu ⋮ nei risultati della ricerca e nei mix."
-                shown.isEmpty() && !showAll -> "Tutti i brani scaricati sono in una playlist. Tocca \"Tutti\" per vederli."
+                filter == PLAYLISTS && playlists.isEmpty() -> "Nessuna playlist. Creane una con +."
+                filter == PLAYLISTS -> null
+                songs.isEmpty() && progress.isEmpty() -> "Nessun brano scaricato. Usa \"Scarica\" nel menu ⋮ di un brano o in un mix."
+                shown.isEmpty() && filter == NOT_IN_PLAYLIST -> "Tutti i brani scaricati sono in una playlist."
                 else -> null
             }
             empty?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp)) }
         }
-        itemsIndexed(shown, key = { _, s -> s.id }) { i, s ->
-            SongRow(s, onClick = { onPlay(shown, i) }, trailing = { SongMenu(s) })
+        if (filter == PLAYLISTS) {
+            items(playlists, key = { "p-${it.id}" }) { PlaylistRow(it, onClick = { onOpenPlaylist(it) }) }
+        } else {
+            itemsIndexed(shown, key = { _, s -> s.id }) { i, s ->
+                SongRow(s, onClick = { onPlay(shown, i) }, trailing = { SongMenu(s) })
+            }
         }
     }
-    if (creating) {
-        NameDialog("Nuova playlist", onConfirm = { onOpenPlaylist(Playlists.create(context, it, virtual = false)) }, onDismiss = { creating = false })
+    creating?.let { virtual ->
+        NameDialog(
+            if (virtual) "Nuova playlist virtuale" else "Nuova playlist",
+            onConfirm = { onOpenPlaylist(Playlists.create(context, it, virtual)) },
+            onDismiss = { creating = null },
+        )
     }
 }
+
+private const val PLAYLISTS = 0
+private const val DOWNLOADED = 1
+private const val NOT_IN_PLAYLIST = 2

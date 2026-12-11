@@ -22,9 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alen.musicapp.ui.theme.Accent
-import com.alen.musicapp.ui.theme.Black
-import com.alen.musicapp.ui.theme.Gajraj
 import kotlinx.coroutines.delay
 
 /**
@@ -41,10 +38,10 @@ fun Splash() {
     }
     AnimatedVisibility(visible, exit = fadeOut(tween(400))) {
         // Surface takes the touches, so nothing underneath reacts while it shows.
-        Surface(Modifier.fillMaxSize(), color = Black) {
+        // Just the logo on the app's background, like Spotify's opening screen.
+        Surface(Modifier.fillMaxSize()) {
             Column(verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(painterResource(R.drawable.skratch_logo), contentDescription = null, modifier = Modifier.fillMaxWidth(0.85f))
-                Text("SKRATCH", fontFamily = Gajraj, fontSize = 48.sp, letterSpacing = 4.sp, color = Accent, modifier = Modifier.padding(top = 16.dp))
+                Image(painterResource(R.drawable.skratch_logo), contentDescription = null, modifier = Modifier.fillMaxWidth(0.5f))
             }
         }
     }

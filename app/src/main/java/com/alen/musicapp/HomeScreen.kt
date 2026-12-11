@@ -82,14 +82,17 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
                 )
             }
         }
-        if (loggedIn) {
-            shelves.orEmpty().forEach { shelf ->
-                carousel(shelf.title) {
-                    items(shelf.items) { item ->
-                        Cover(item.ref.thumbnailUrl, item.ref.title, item.subtitle, round = item.artist != null) {
-                            item.artist?.let(actions.openArtist) ?: onOpenMix(item.ref)
-                        }
-                    }
+        if (loggedIn) shelfCarousels(shelves.orEmpty(), onOpenMix, actions.openArtist)
+    }
+}
+
+/** The rows of a YouTube Music page (home, artist), each scrolling sideways. */
+fun LazyListScope.shelfCarousels(shelves: List<Shelf>, onOpenMix: (MixRef) -> Unit, onOpenArtist: (Artist) -> Unit) {
+    shelves.forEach { shelf ->
+        carousel(shelf.title) {
+            items(shelf.items) { item ->
+                Cover(item.ref.thumbnailUrl, item.ref.title, item.subtitle, round = item.artist != null) {
+                    item.artist?.let(onOpenArtist) ?: onOpenMix(item.ref)
                 }
             }
         }

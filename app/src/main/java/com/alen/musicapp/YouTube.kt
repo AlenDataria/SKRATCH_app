@@ -20,8 +20,6 @@ data class Song(
 
 data class Artist(val channelId: String, val name: String)
 
-class SearchResults(val artists: List<Artist>, val songs: List<Song>)
-
 object YouTube {
     private var ready = false
 
@@ -35,14 +33,9 @@ object YouTube {
         ready = true
     }
 
-    // Search and mixes go through the account when signed in, so they match what YouTube shows the user;
+    // Mixes go through the account when signed in, so they match what YouTube shows the user;
     // streaming and downloads stay anonymous to keep the account out of the bulk requests.
     private fun accountCookies(context: Context) = Account.cookieFile(context).takeIf { it.exists() }
-
-    fun search(context: Context, query: String): SearchResults {
-        val json = json(context, "ytsearch20:$query", accountCookies(context))
-        return SearchResults(parseArtists(json), parseEntries(json))
-    }
 
     // A mix runs to ~300 songs and fetching them all takes ~20 s; the first 50 take ~5 s.
     // Mixes open from a seed song (watch?v=); "My Mix" comes back generic without the login cookies.
@@ -114,11 +107,6 @@ fun parseEntries(json: String): List<Song> = entries(json).filter { it.optString
         channelId = e.text("channel_id").ifEmpty { null },
     )
 }
-
-// Searching an artist's name puts their channel among the results.
-fun parseArtists(json: String): List<Artist> = entries(json)
-    .filter { it.optString("ie_key") == "YoutubeTab" && it.optString("id").startsWith("UC") }
-    .map { Artist(it.getString("id"), it.text("title")) }
 
 data class MixRef(
     val title: String,

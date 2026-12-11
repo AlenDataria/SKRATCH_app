@@ -58,7 +58,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -67,6 +68,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -135,11 +138,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             Music_appTheme {
                 var mixOf by remember { mutableStateOf<MixRef?>(null) }
+                var genreOf by remember { mutableStateOf<Genre?>(null) } // a mood or genre opened from Search
                 // Artists opened one from another (similar artists); Back returns to the previous one.
                 var artists by remember { mutableStateOf(listOf<Artist>()) }
-                // Each page keeps its own open playlist: normal ones in the Library, virtual ones in Search.
+                // The playlist open in the Library.
                 var libraryPlaylist by remember { mutableStateOf<String?>(null) }
-                var searchPlaylist by remember { mutableStateOf<String?>(null) }
                 var playerOpen by remember { mutableStateOf(false) }
                 var loggingIn by remember { mutableStateOf(false) }
                 var accountOpen by remember { mutableStateOf(false) }
@@ -193,6 +196,7 @@ class MainActivity : ComponentActivity() {
                                                 onClick = {
                                                     artists = emptyList()
                                                     mixOf = null
+                                                    genreOf = null
                                                     accountOpen = false
                                                     scope.launch { pager.scrollToPage(page) }
                                                 },
@@ -225,20 +229,11 @@ class MainActivity : ComponentActivity() {
                                                 PlaylistScreen(it, onBack = { libraryPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == LIBRARY_PAGE)
                                             }
                                         }
-                                        else -> Box {
-                                            SearchScreen(
-                                                onPlay = ::playWithMix,
-                                                onOpenPlaylist = {
-                                                    searchPlaylist = it.id
-                                                    mixOf = null
-                                                },
-                                            )
-                                            searchPlaylist?.let {
-                                                PlaylistScreen(it, onBack = { searchPlaylist = null }, onPlay = ::play, backEnabled = pager.currentPage == SEARCH_PAGE)
-                                            }
-                                        }
+                                        else -> SearchScreen(onPlay = ::playWithMix, onOpenMix = ::openMix, onOpenGenre = { genreOf = it })
                                     }
                                     }
+                                    // A genre's playlists and artists open on top of it.
+                                    genreOf?.let { GenreScreen(it, onBack = { genreOf = null }, onOpenMix = ::openMix) }
                                     artists.lastOrNull()?.let {
                                         ArtistScreen(it, onBack = { artists = artists.dropLast(1) }, onPlay = ::play, onOpenMix = { mix -> mixOf = mix }, backEnabled = true)
                                     }
@@ -453,6 +448,7 @@ fun MiniPlayer(player: Player, onOpen: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class) // the Slider's own thumb and track
 @Composable
 fun PlayerScreen(player: Player, onClose: () -> Unit) {
     val ui = rememberPlayerUi(player)
@@ -506,6 +502,12 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
                 },
             )
             Spacer(Modifier.height(16.dp))
+            val lineColors = SliderDefaults.colors(
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                disabledActiveTrackColor = Color.White,
+                disabledInactiveTrackColor = Color.White.copy(alpha = 0.3f),
+            )
             Slider(
                 value = shown,
                 onValueChange = { dragging = it },
@@ -515,10 +517,24 @@ fun PlayerScreen(player: Player, onClose: () -> Unit) {
                 },
                 valueRange = 0f..duration.coerceAtLeast(1f),
                 enabled = duration > 0,
+                colors = lineColors,
+                // A thin line with a small dot, like the phone's media notification; the dot grows while dragging.
+                thumb = { Box(Modifier.size(if (dragging != null) 16.dp else 12.dp).clip(CircleShape).background(Color.White)) },
+                track = { state ->
+                    SliderDefaults.Track(
+                        sliderState = state,
+                        modifier = Modifier.height(4.dp),
+                        colors = lineColors,
+                        enabled = duration > 0,
+                        drawStopIndicator = null,
+                        thumbTrackGapSize = 0.dp,
+                    )
+                },
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration((shown / 1000).toInt()), style = MaterialTheme.typography.bodySmall)
-                Text(formatDuration((duration / 1000).toInt()), style = MaterialTheme.typography.bodySmall)
+                val small = MaterialTheme.typography.bodySmall
+                Text(formatDuration((shown / 1000).toInt()), style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatDuration((duration / 1000).toInt()), style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // Spotify layout: shuffle on the left, queue on the right of the play controls.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -650,175 +666,15 @@ private fun PlayerButtons(player: Player, ui: PlayerUi, big: Boolean = false) {
             if (ui.error != null) player.prepare()
             if (player.isPlaying) player.pause() else player.play()
         }
-        if (big) FilledIconButton(onClick = toggle, Modifier.padding(horizontal = 16.dp).size(72.dp), content = playPause)
+        if (big) FilledIconButton(
+            onClick = toggle,
+            modifier = Modifier.padding(horizontal = 16.dp).size(72.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
+            content = playPause,
+        )
         else IconButton(onClick = toggle, content = playPause)
         IconButton(onClick = { player.seekToNext() }, Modifier.size(side + 16.dp)) {
             Icon(painterResource(R.drawable.ic_skip_next), "Successivo", Modifier.size(side))
-        }
-    }
-}
-
-@Composable
-fun SearchScreen(onPlay: (Song) -> Unit, onOpenPlaylist: (Playlist) -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var artists by remember { mutableStateOf<List<Artist>>(emptyList()) }
-    val actions = LocalSongActions.current
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val focusManager = LocalFocusManager.current
-    val playlists by Playlists.all.collectAsState()
-    var creatingPlaylist by remember { mutableStateOf(false) }
-    // While typing, suggestions take the place of the results; searching hides them.
-    var typing by remember { mutableStateOf(false) }
-    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(query, typing) {
-        if (!typing || query.isBlank()) return@LaunchedEffect
-        delay(250) // a new letter within this time restarts the wait, so fast typing asks only once
-        suggestions = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.suggestions(context, query.trim()) } }.getOrDefault(suggestions)
-    }
-
-    fun search() {
-        focusManager.clearFocus() // hides the keyboard
-        typing = false
-        if (query.isBlank() || loading) return
-        loading = true
-        error = null
-        scope.launch {
-            try {
-                val found = withContext(Dispatchers.IO) { YouTube.search(context, query.trim()) }
-                // The box may have been cleared while the search was running.
-                if (query.isNotBlank()) {
-                    results = found.songs
-                    artists = found.artists
-                }
-            } catch (e: Exception) {
-                if (query.isNotBlank()) error = (e.message ?: e.toString()).take(300)
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    Column(
-        modifier.fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } } // tap on empty space closes the keyboard
-            .padding(horizontal = 16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = {
-                    query = it
-                    typing = true
-                    if (it.isBlank()) {
-                        suggestions = emptyList()
-                        results = emptyList()
-                        artists = emptyList()
-                        error = null
-                    }
-                },
-                label = { Text("Cerca una canzone") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { search() }),
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { search() }, enabled = !loading, modifier = Modifier.padding(start = 8.dp)) {
-                Text("Cerca")
-            }
-        }
-        when {
-            loading && query.isNotBlank() -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
-            error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
-        }
-        LazyColumn {
-            if (query.isBlank()) {
-                // Empty box: the streaming playlists (recent songs and mixes are on the Home).
-                playlistSection("Playlist virtuali", playlists.filter { it.virtual }, onNew = { creatingPlaylist = true }, onOpen = {
-                    focusManager.clearFocus()
-                    onOpenPlaylist(it)
-                })
-            } else if (typing && suggestions.isNotEmpty()) {
-                items(suggestions) { suggestion ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            query = suggestion
-                            search()
-                        }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(suggestion, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
-                    }
-                }
-            } else {
-                items(artists, key = { it.channelId }) { artist ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            focusManager.clearFocus()
-                            actions.openArtist(artist)
-                        }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Round, like artist pictures in music apps; same width as a song's thumbnail.
-                        Box(Modifier.size(96.dp, 54.dp), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(54.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Column(Modifier.padding(start = 12.dp)) {
-                            Text(artist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Artista", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                items(results, key = { it.id }) { song ->
-                    SongRow(
-                        song,
-                        onClick = {
-                            focusManager.clearFocus()
-                            onPlay(song)
-                        },
-                        trailing = {
-                            DownloadButton(song)
-                            SongMenu(song)
-                        },
-                    )
-                }
-            }
-        }
-    }
-    if (creatingPlaylist) {
-        NameDialog(
-            "Nuova playlist virtuale",
-            onConfirm = { onOpenPlaylist(Playlists.create(context, it, virtual = true)) },
-            onDismiss = { creatingPlaylist = false },
-        )
-    }
-}
-
-// Rows of a YouTube Music page, each a title and its cards. The same card can be in two rows, so keys use positions.
-fun LazyListScope.shelfItems(shelves: List<Shelf>, onOpenMix: (MixRef) -> Unit, onOpenArtist: (Artist) -> Unit) {
-    shelves.forEachIndexed { s, shelf ->
-        item(key = "shelf-$s") {
-            Text(shelf.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-        }
-        itemsIndexed(shelf.items, key = { i, _ -> "shelf-$s-$i" }) { _, item ->
-            MixRow(item.ref, subtitle = item.subtitle, onClick = { item.artist?.let(onOpenArtist) ?: onOpenMix(item.ref) })
-        }
-    }
-}
-
-@Composable
-fun MixRow(mix: MixRef, onClick: () -> Unit, subtitle: String? = null) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        RemoteImage(listOfNotNull(mix.thumbnailUrl), Modifier.size(96.dp, 54.dp))
-        Column(Modifier.padding(start = 12.dp)) {
-            Text(mix.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }
@@ -837,34 +693,35 @@ fun MixScreen(mix: MixRef, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit
         }
     }
 
-    // Surface is opaque and takes the touches, so the search underneath is hidden and inert.
+    // Surface is opaque and takes the touches, so the page underneath is hidden and inert.
     Surface(modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            TextButton(onClick = onBack) { IconLabel(R.drawable.ic_arrow_back, "Indietro") }
-            // Body, not title: a mix's or album's name is song data, so it stays out of the graffiti font.
-            Text(mix.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            when {
-                error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
-                songs == null -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
-                else -> {
-                    val list = songs!!
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${list.size} brani · tocca un brano per ascoltare da lì", // also used for albums
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-                        )
-                        TextButton(onClick = { Downloads.enqueue(context, list) }) { IconLabel(R.drawable.ic_download, "Scarica tutto") }
+        val list = songs.orEmpty()
+        LazyColumn {
+            item {
+                ListHeader(
+                    cover = { RemoteImage(listOfNotNull(mix.thumbnailUrl), it.clip(RoundedCornerShape(4.dp))) },
+                    colorOf = mix.seedId ?: list.firstOrNull()?.id,
+                    title = mix.title,
+                    subtitle = if (songs == null) "" else "${list.size} brani",
+                    onBack = onBack,
+                    onPlay = { onPlay(list, 0) }.takeIf { list.isNotEmpty() },
+                    onShuffle = { onPlay(list.shuffled(), 0) }.takeIf { list.isNotEmpty() },
+                ) {
+                    IconButton(onClick = { Downloads.enqueue(context, list) }, enabled = list.isNotEmpty()) {
+                        Icon(painterResource(R.drawable.ic_download), "Scarica tutto")
                     }
-                    LazyColumn {
-                        // Mixes can repeat a song, so the key includes the position.
-                        itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                            SongRow(s, onClick = { onPlay(list, i) }, trailing = {
-                                DownloadButton(s)
-                                SongMenu(s)
-                            })
-                        }
-                    }
+                }
+            }
+            item {
+                when {
+                    error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                    songs == null -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.padding(16.dp)) }
+                }
+            }
+            // Mixes can repeat a song, so the key includes the position.
+            itemsIndexed(list, key = { i, s -> "$i-${s.id}" }) { i, s ->
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SongRow(s, onClick = { onPlay(list, i) }, trailing = { SongMenu(s) })
                 }
             }
         }
@@ -898,20 +755,6 @@ fun LoginScreen(onDone: () -> Unit, onCancel: () -> Unit) {
 }
 
 @Composable
-fun DownloadButton(song: Song) {
-    val context = LocalContext.current.applicationContext
-    val songs by Downloads.songs.collectAsState()
-    val progress by Downloads.progress.collectAsState()
-    val p = progress[song.id]
-    when {
-        // All three take an IconButton's 48 dp, so the row doesn't shift when a download starts or ends.
-        songs.any { it.id == song.id } -> Icon(painterResource(R.drawable.ic_download_done), "Scaricato", Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.primary)
-        p != null -> CircularProgressIndicator(progress = { p }, strokeWidth = 3.dp, modifier = Modifier.padding(12.dp).size(24.dp))
-        else -> IconButton(onClick = { Downloads.enqueue(context, listOf(song)) }) { Icon(painterResource(R.drawable.ic_download), "Scarica") }
-    }
-}
-
-@Composable
 fun SongRow(
     song: Song,
     onClick: (() -> Unit)? = null,
@@ -933,30 +776,39 @@ fun SongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val playing = LocalNowPlaying.current == song.id
-        Thumbnail(song.thumbnailUrl)
+        val downloaded by Downloads.songs.collectAsState()
+        val progress by Downloads.progress.collectAsState()
+        RemoteImage(listOf(song.thumbnailUrl), Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)))
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(
                 song.title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (playing) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                if (playing) "▶ In riproduzione"
-                else listOf(song.artist, formatDuration(song.durationSeconds)).filter { it.isNotEmpty() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val p = progress[song.id]
+                when {
+                    downloaded.any { it.id == song.id } ->
+                        Icon(painterResource(R.drawable.ic_download_done), "Scaricato", Modifier.padding(end = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    p != null -> CircularProgressIndicator(progress = { p }, strokeWidth = 2.dp, modifier = Modifier.padding(end = 4.dp).size(12.dp))
+                }
+                Text(
+                    if (playing) "In riproduzione"
+                    else listOf(song.artist, formatDuration(song.durationSeconds)).filter { it.isNotEmpty() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         // While selecting, actions live in the bar on top; per-row menus would compete with it.
         if (selected) Icon(painterResource(R.drawable.ic_check), "Selezionato", Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.primary)
         else if (!selection.active || !selectable) trailing?.invoke()
     }
 }
-
-@Composable
-fun Thumbnail(url: String) = RemoteImage(listOf(url), Modifier.size(96.dp, 54.dp))
 
 // Shows the first of the urls that loads; Coil keeps them in memory and on disk, so scrolling back doesn't re-download.
 @Composable

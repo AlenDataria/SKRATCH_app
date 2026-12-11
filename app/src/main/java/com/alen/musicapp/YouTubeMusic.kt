@@ -16,6 +16,12 @@ class HomeItem(val ref: MixRef, val subtitle: String, val artist: Artist? = null
 /** A row of a YouTube Music page ("Mixed for you", "Album", "Ai fan potrebbe anche piacere"…). */
 class Shelf(val title: String, val items: List<HomeItem>)
 
+/** A search on YouTube Music: the best match (a song, or else an artist, album or playlist), songs and videos, then the rest. */
+class MusicSearch(val topSong: Song?, val top: HomeItem?, val songs: List<Song>, val others: List<HomeItem>)
+
+/** A tile of "Sfoglia tutto" (a mood or genre), in YouTube Music's colour for it. */
+class Genre(val title: String, val params: String, val color: Int)
+
 /** An artist's page on YouTube Music. Label and lyrics channels have one too, with only videos and playlists. */
 class ArtistPage(
     val name: String,
@@ -53,10 +59,19 @@ object YouTubeMusic {
         call(context, "music/get_search_suggestions", JSONObject().put("input", input))
             .findAll("searchSuggestionRenderer").mapNotNull { it.at("navigationEndpoint", "searchEndpoint", "query") as? String }
 
+    fun search(context: Context, query: String): MusicSearch = parseSearch(call(context, "search", JSONObject().put("query", query)))
+
+    // "Mood e momenti" and "Generi", each a list of tiles.
+    fun genres(context: Context): List<Pair<String, List<Genre>>> = parseGenres(browse(context, "FEmusic_moods_and_genres"))
+
+    // A mood or genre is a page of playlist rows, like the home.
+    fun genre(context: Context, genre: Genre): List<Shelf> = parseHomeShelves(browse(context, "FEmusic_moods_and_genres_category", genre.params))
+
     // The artist's page is the browse page of their channel id, the same id YouTube uses.
     fun artist(context: Context, channelId: String): ArtistPage = parseArtistPage(browse(context, channelId))
 
-    private fun browse(context: Context, browseId: String) = call(context, "browse", JSONObject().put("browseId", browseId))
+    private fun browse(context: Context, browseId: String, params: String? = null) =
+        call(context, "browse", JSONObject().put("browseId", browseId).apply { params?.let { put("params", it) } })
 
     private fun call(context: Context, endpoint: String, body: JSONObject): JSONObject {
         val cookies = mapOf("SOCS" to "CAI") + youtubeCookies(context)
@@ -122,6 +137,48 @@ fun parseArtistPage(json: JSONObject): ArtistPage {
     )
 }
 
+fun parseSearch(json: JSONObject): MusicSearch {
+    val sections = (json.at("contents", "tabbedSearchResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents") as? JSONArray)
+        ?.objects() ?: error("Risultati di YouTube Music non riconosciuti")
+    val card = sections.firstNotNullOfOrNull { it.optJSONObject("musicCardShelfRenderer") }
+    // A song as the best match is a link to play it; an artist, album or playlist is a page.
+    val topWatch = card?.at("title", "runs", 0, "navigationEndpoint", "watchEndpoint") as? JSONObject
+    val rows = (card?.optJSONArray("contents")?.objects().orEmpty() + sections.flatMap { it.optJSONObject("itemSectionRenderer")?.optJSONArray("contents")?.objects().orEmpty() })
+        .mapNotNull { it.optJSONObject("musicResponsiveListItemRenderer") }
+    val (songRows, otherRows) = rows.partition { it.has("playlistItemData") }
+    return MusicSearch(
+        topSong = if (card == null || topWatch == null) null else {
+            val id = topWatch.getString("videoId")
+            val byline = card.at("subtitle", "runs") as? JSONArray
+            Song(id, card.at("title", "runs", 0, "text") as? String ?: "", artistOf(byline), null, "https://i.ytimg.com/vi/$id/mqdefault.jpg", channelOf(byline))
+        },
+        top = if (topWatch == null) card?.let(::parseHomeItem) else null,
+        songs = songRows.mapNotNull(::parseSong).distinctBy { it.id },
+        // Users' channels and podcasts aren't music.
+        others = otherRows.mapNotNull(::parseHomeItem).filterNot { item -> listOf("Profilo", "Podcast", "Episodio").any { item.subtitle.startsWith(it) } },
+    )
+}
+
+fun parseGenres(json: JSONObject): List<Pair<String, List<Genre>>> =
+    sections(json, "Generi di YouTube Music non riconosciuti").mapNotNull { it.optJSONObject("gridRenderer") }.map { grid ->
+        val tiles = grid.optJSONArray("items")?.objects().orEmpty().mapNotNull { it.optJSONObject("musicNavigationButtonRenderer") }.mapNotNull { b ->
+            Genre(
+                title = b.at("buttonText", "runs", 0, "text") as? String ?: return@mapNotNull null,
+                params = b.at("clickCommand", "browseEndpoint", "params") as? String ?: return@mapNotNull null,
+                color = (b.at("solid", "leftStripeColor") as? Number)?.toInt() ?: 0xFF535353.toInt(),
+            )
+        }
+        (grid.at("header", "gridHeaderRenderer", "title", "runs", 0, "text") as? String).orEmpty() to tiles
+    }
+
+// "Brano • Lucio Dalla • 62 Mln" in searches, just "Lucio Dalla" on artist pages: with a type in front, the artists come second.
+private fun artistOf(byline: JSONArray?): String {
+    val parts = byline?.objects().orEmpty().joinToString("") { it.optString("text") }.split(" • ")
+    return parts.getOrElse(1) { parts[0] }
+}
+
+private fun channelOf(byline: JSONArray?) = byline?.find("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") }
+
 private fun sections(json: JSONObject, unknown: String) =
     (json.at("contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents") as? JSONArray)
         ?.objects() ?: error(unknown)
@@ -134,17 +191,17 @@ private fun parseShelf(shelf: JSONObject): Shelf? {
     return Shelf(title, items).takeIf { items.isNotEmpty() }
 }
 
-// A song row ("Brani più ascoltati"): title, then the artists, then the plays.
+// A song row (artist's "Brani più ascoltati", search results): title, then the artists, then the plays.
 private fun parseSong(r: JSONObject): Song? {
     val id = r.at("playlistItemData", "videoId") as? String ?: return null
-    val artists = r.at("flexColumns", 1, "musicResponsiveListItemFlexColumnRenderer", "text", "runs") as? JSONArray
+    val byline = r.at("flexColumns", 1, "musicResponsiveListItemFlexColumnRenderer", "text", "runs") as? JSONArray
     return Song(
         id = id,
         title = r.at("flexColumns", 0, "musicResponsiveListItemFlexColumnRenderer", "text", "runs", 0, "text") as? String ?: return null,
-        artist = artists?.objects().orEmpty().joinToString("") { it.optString("text") },
-        durationSeconds = null, // not on artist pages
+        artist = artistOf(byline),
+        durationSeconds = null, // not in these rows
         thumbnailUrl = "https://i.ytimg.com/vi/$id/mqdefault.jpg",
-        channelId = artists?.find("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") },
+        channelId = channelOf(byline),
     )
 }
 
@@ -155,9 +212,12 @@ private fun parseHomeItem(r: JSONObject): HomeItem? {
     val subtitle = ((r.at("subtitle", "runs") ?: flex(1)) as? JSONArray)?.objects().orEmpty().joinToString("") { it.optString("text") }
     val thumbs = (r.at("thumbnailRenderer", "musicThumbnailRenderer", "thumbnail", "thumbnails")
         ?: r.at("thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")) as? JSONArray
-    val thumb = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url")
-    val browseId = r.at("navigationEndpoint", "browseEndpoint", "browseId") as? String
-    val watch = (r.at("navigationEndpoint", "watchEndpoint") as? JSONObject)
+    // Google's picture links carry their size ("=w60-h60…"); asking for more keeps big covers sharp.
+    val thumb = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url")?.replace(Regex("=w\\d+-h\\d+"), "=w400-h400")
+    // The search's best match keeps its link on the title instead.
+    val nav = r.optJSONObject("navigationEndpoint") ?: r.at("title", "runs", 0, "navigationEndpoint") as? JSONObject
+    val browseId = nav?.at("browseEndpoint", "browseId") as? String
+    val watch = nav?.optJSONObject("watchEndpoint")
     val ref = when {
         // Mixes and song cards: a seed song plus its list, the same as a song's mix.
         watch != null -> songMix(title, watch, thumb)
