@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -55,6 +56,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import kotlin.random.Random
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -258,13 +262,34 @@ fun PlaylistRow(playlist: Playlist, onClick: () -> Unit) {
     }
 }
 
-// The first song's cover; an empty playlist shows a music icon instead.
+/**
+ * Up to 5 of the playlist's covers scattered at random, like photos thrown on a table: different sizes, places
+ * and tilts. Random from the playlist's id, so each playlist keeps its own layout; an empty one shows a music icon.
+ */
 @Composable
 private fun PlaylistCover(playlist: Playlist, modifier: Modifier) {
-    val first = playlist.songs.firstOrNull()
-    if (first != null) RemoteImage(listOf(first.thumbnailUrl), modifier.clip(RoundedCornerShape(4.dp)))
-    else Box(modifier.clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-        Icon(painterResource(R.drawable.ic_queue_music), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val covers = playlist.songs.map { it.thumbnailUrl }.distinct().take(5)
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        if (covers.isEmpty()) {
+            Icon(painterResource(R.drawable.ic_queue_music), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@BoxWithConstraints
+        }
+        val random = Random(playlist.id.hashCode())
+        covers.forEachIndexed { i, url ->
+            // The first is big, to fill the background; the others smaller, on top of it.
+            val size = if (i == 0) 0.75f + random.nextFloat() * 0.15f else 0.38f + random.nextFloat() * 0.22f
+            val side = maxWidth * size
+            RemoteImage(
+                listOf(url),
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset(maxWidth * ((1 - size) * random.nextFloat()), maxHeight * ((1 - size) * random.nextFloat()))
+                    .size(side)
+                    .rotate(random.nextFloat() * 30f - 15f)
+                    .shadow(4.dp, RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(2.dp)),
+            )
+        }
     }
 }
 

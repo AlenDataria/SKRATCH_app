@@ -21,8 +21,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import com.alen.musicapp.ui.theme.Accent
+import com.alen.musicapp.ui.theme.Graffiti
 import kotlinx.coroutines.delay
+
+/** "SKRATCH" in the graffiti font and the orange of the logo. */
+@Composable
+fun SkratchName(size: TextUnit, modifier: Modifier = Modifier) =
+    Text("SKRATCH", fontFamily = Graffiti, fontSize = size, color = Accent, modifier = modifier)
 
 /**
  * The opening screen: the tape and the name, over the app, fading out after a moment.
@@ -38,10 +46,11 @@ fun Splash() {
     }
     AnimatedVisibility(visible, exit = fadeOut(tween(400))) {
         // Surface takes the touches, so nothing underneath reacts while it shows.
-        // Just the logo on the app's background, like Spotify's opening screen.
+        // The logo and the name under it, on the app's background.
         Surface(Modifier.fillMaxSize()) {
             Column(verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Image(painterResource(R.drawable.skratch_logo), contentDescription = null, modifier = Modifier.fillMaxWidth(0.5f))
+                SkratchName(56.sp, Modifier.padding(top = 16.dp))
             }
         }
     }

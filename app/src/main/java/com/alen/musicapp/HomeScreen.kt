@@ -33,7 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Calendar
+import androidx.compose.ui.unit.sp
 
 /** What to listen to without searching: recent songs, then the rows of the YouTube Music home, each scrolling sideways. */
 @Composable
@@ -52,13 +52,7 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp)) {
-                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                Text(
-                    when { hour < 13 -> "Buongiorno"; hour < 18 -> "Buon pomeriggio"; else -> "Buonasera" },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
+                SkratchName(36.sp, Modifier.weight(1f))
                 if (loggedIn) TextButton(onClick = { Home.refresh(context, scope) }, enabled = !loading) { Text("Aggiorna") }
                 IconButton(onClick = onOpenAccount) { Icon(painterResource(R.drawable.ic_person), "Account") }
             }
