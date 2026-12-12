@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -25,12 +27,25 @@ android {
     // youtubedl-android runs native binaries that must be extracted to disk.
     packaging { jniLibs { useLegacyPackaging = true } }
 
+    // The release APK for friends is signed with the key in ../SKRATCH_chiavi, outside the repository so it never
+    // reaches GitHub; without that folder the release is built unsigned.
+    val keyFile = rootProject.file("../SKRATCH_chiavi/keystore.properties")
+    signingConfigs {
+        if (keyFile.exists()) create("release") {
+            val key = Properties().apply { keyFile.inputStream().use { load(it) } }
+            storeFile = file(key.getProperty("storeFile"))
+            storePassword = key.getProperty("storePassword")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            signingConfig = signingConfigs.findByName("release")
+            // Off: the release is the same code as the tested debug build (it can't be tried on the phone
+            // without uninstalling the debug app and losing its data, since the signatures differ).
+            optimization { enable = false }
         }
     }
     compileOptions {
