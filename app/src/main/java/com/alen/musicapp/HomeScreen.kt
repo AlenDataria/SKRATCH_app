@@ -1,9 +1,7 @@
 package com.alen.musicapp
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
@@ -63,8 +61,6 @@ fun HomeScreen(onOpenMix: (MixRef) -> Unit, onOpenAccount: () -> Unit, onOpenHis
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp)) {
-                // The logo (the tape) beside the name, as on the opening screen.
-                Image(painterResource(R.drawable.skratch_logo), contentDescription = null, modifier = Modifier.height(40.dp).padding(end = 8.dp))
                 SkratchName(36.sp, Modifier.weight(1f))
                 IconButton(onClick = onOpenHistory) { Icon(painterResource(R.drawable.ic_history), "Cronologia") }
                 IconButton(onClick = onOpenAccount) { Icon(painterResource(R.drawable.ic_person), "Account") }
