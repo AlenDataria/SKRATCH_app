@@ -110,6 +110,11 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
     var typing by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RecentSearches.load(context) } }
+    // The user's artists, read again each time typing starts, so a song just heard counts.
+    val myArtists by produceState(emptyList<Pair<String, Double>>(), typing) {
+        value = runCatching { withContext(Dispatchers.IO) { Taste.artists(context) } }.getOrDefault(value)
+    }
+    val taste = myArtists.associate { (name, score) -> name.lowercase() to score }
     val recent by RecentSearches.all.collectAsState()
     LaunchedEffect(query, typing) {
         if (!typing || query.isBlank()) return@LaunchedEffect
@@ -129,9 +134,10 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
         error = null
         scope.launch {
             try {
-                val found = withContext(Dispatchers.IO) { YouTubeMusic.search(context, query.trim()) }
+                val found = withContext(Dispatchers.IO) { YouTubeMusic.search(context, query.trim()) }.personalized(taste)
                 if (query.isNotBlank()) { // the box may have been cleared meanwhile
                     results = found
+                    YouTube.prefetch(context, listOfNotNull(found.topSong?.id) + found.songs.take(2).map { it.id })
                     RecentSearches.add(context, query.trim())
                 }
             } catch (e: Exception) {
@@ -214,16 +220,35 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
                     }
                     genreTiles(genres, onOpenGenre)
                 }
-                typing && suggestions.isNotEmpty() -> items(suggestions) { suggestion ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            query = suggestion
-                            search()
-                        }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(suggestion, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
+                typing && (suggestions.isNotEmpty() || myArtistsTyped(myArtists, query).isNotEmpty()) -> {
+                    // The user's artists whose name starts like what is typed ("18" → 18K), before YouTube's suggestions.
+                    items(myArtistsTyped(myArtists, query), key = { "a-$it" }) { name ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                query = name
+                                search()
+                            }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column(Modifier.padding(start = 16.dp)) {
+                                Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Artista che ascolti", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    // Then YouTube's, those naming one of the user's artists first.
+                    items(suggestions.sortedByDescending { s -> taste.keys.any { it in s.lowercase() } }) { suggestion ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                query = suggestion
+                                search()
+                            }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(suggestion, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
+                        }
                     }
                 }
                 r != null -> {
@@ -263,6 +288,13 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
             }
         }
     }
+}
+
+// Up to 3 of the user's artists (best first) with a word of their name starting with what is typed.
+private fun myArtistsTyped(artists: List<Pair<String, Double>>, typed: String): List<String> {
+    val q = typed.trim().lowercase()
+    if (q.isEmpty()) return emptyList()
+    return artists.map { it.first }.filter { name -> name.lowercase().let { it.startsWith(q) || it.split(' ').any { word -> word.startsWith(q) } } }.take(3)
 }
 
 @Composable

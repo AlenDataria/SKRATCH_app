@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -347,6 +348,7 @@ fun PlaylistScreen(
     BackHandler(enabled = backEnabled, onBack = onBack)
     if (playlist == null) return // just deleted
     val songs = playlist.songs
+    LaunchedEffect(id) { YouTube.prefetch(context, songs.take(2).map { it.id }) } // the first songs' audio, looked up ahead
 
     Surface(Modifier.fillMaxSize()) {
         LazyColumn {

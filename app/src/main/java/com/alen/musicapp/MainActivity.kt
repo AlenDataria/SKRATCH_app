@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
         Playlists.load(applicationContext)
         Home.refresh(applicationContext, lifecycleScope) // ready by the time the Home shows
         DailyMixes.refresh(applicationContext, lifecycleScope) // remade once a day
+        YouTube.warmUp(applicationContext)
         // Light status-bar icons always: the app is dark even when the phone is in light mode.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
                 var playerOpen by remember { mutableStateOf(false) }
                 var loggingIn by remember { mutableStateOf(false) }
                 var accountOpen by remember { mutableStateOf(false) }
+                var historyOpen by remember { mutableStateOf(false) }
                 val pager = rememberPagerState(initialPage = HOME_PAGE) { 3 }
                 val scope = rememberCoroutineScope()
                 // Mixes and artists open on top of whichever page is showing; the bottom bar closes them.
@@ -199,6 +201,7 @@ class MainActivity : ComponentActivity() {
                                                     mixOf = null
                                                     genreOf = null
                                                     accountOpen = false
+                                                    historyOpen = false
                                                     scope.launch { pager.scrollToPage(page) }
                                                 },
                                                 icon = { Icon(painterResource(icon), contentDescription = null) },
@@ -223,7 +226,7 @@ class MainActivity : ComponentActivity() {
                                     // No swiping between pages: the Home's rows scroll sideways.
                                     HorizontalPager(pager, beyondViewportPageCount = 2, userScrollEnabled = false) { page ->
                                     when (page) {
-                                        HOME_PAGE -> HomeScreen(onPlay = ::playWithMix, onOpenMix = ::openMix, onOpenAccount = { accountOpen = true })
+                                        HOME_PAGE -> HomeScreen(onOpenMix = ::openMix, onOpenAccount = { accountOpen = true }, onOpenHistory = { historyOpen = true })
                                         LIBRARY_PAGE -> Box {
                                             LibraryScreen(onPlay = ::play, onOpenPlaylist = { libraryPlaylist = it.id })
                                             libraryPlaylist?.let {
@@ -233,6 +236,8 @@ class MainActivity : ComponentActivity() {
                                         else -> SearchScreen(onPlay = ::playWithMix, onOpenMix = ::openMix, onOpenGenre = { genreOf = it })
                                     }
                                     }
+                                    // Under the mixes and artists, which its songs' ⋮ menu can open.
+                                    if (historyOpen) HistoryScreen(onBack = { historyOpen = false }, onPlay = ::playWithMix)
                                     // A genre's playlists and artists open on top of it.
                                     genreOf?.let { GenreScreen(it, onBack = { genreOf = null }, onOpenMix = ::openMix) }
                                     artists.lastOrNull()?.let {
@@ -694,7 +699,8 @@ fun MixScreen(mix: MixRef, onBack: () -> Unit, onPlay: (List<Song>, Int) -> Unit
     BackHandler(enabled = backEnabled, onBack = onBack)
     LaunchedEffect(mix) {
         try {
-            songs = mix.songs ?: withContext(Dispatchers.IO) { YouTubeMusic.songs(context, mix) }
+            songs = (mix.songs ?: withContext(Dispatchers.IO) { YouTubeMusic.songs(context, mix) })
+                .also { list -> YouTube.prefetch(context, list.take(2).map { it.id }) } // the ones most often tapped
         } catch (e: Exception) {
             error = (e.message ?: e.toString()).take(300)
         }

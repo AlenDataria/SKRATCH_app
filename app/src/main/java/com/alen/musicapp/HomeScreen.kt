@@ -1,6 +1,11 @@
 package com.alen.musicapp
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Surface
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,9 +40,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** What to listen to without searching: recent songs, then the rows of the YouTube Music home, each scrolling sideways. */
+/**
+ * What to listen to without searching: the mixes made for the user, then the rows of the YouTube Music home, each
+ * scrolling sideways. Pulling the page down reloads it, like a social feed.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccount: () -> Unit) {
+fun HomeScreen(onOpenMix: (MixRef) -> Unit, onOpenAccount: () -> Unit, onOpenHistory: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val actions = LocalSongActions.current
@@ -45,21 +54,16 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
     val shelves by Home.shelves.collectAsState()
     val loading by Home.loading.collectAsState()
     val error by Home.error.collectAsState()
-    val history by History.songs.collectAsState()
     val dailyMixes by DailyMixes.mixes.collectAsState()
     val discover by DailyMixes.discover.collectAsState()
 
+    PullToRefreshBox(isRefreshing = loading, onRefresh = { Home.refresh(context, scope) }, modifier = Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp)) {
                 SkratchName(36.sp, Modifier.weight(1f))
-                if (loggedIn) TextButton(onClick = { Home.refresh(context, scope) }, enabled = !loading) { Text("Aggiorna") }
+                IconButton(onClick = onOpenHistory) { Icon(painterResource(R.drawable.ic_history), "Cronologia") }
                 IconButton(onClick = onOpenAccount) { Icon(painterResource(R.drawable.ic_person), "Account") }
-            }
-        }
-        if (history.isNotEmpty()) {
-            carousel("Ascoltati di recente") {
-                items(history.take(20)) { song -> Cover(song.thumbnailUrl, song.title, song.artist) { onPlay(song) } }
             }
         }
         val madeForYou = listOfNotNull(discover) + dailyMixes
@@ -75,7 +79,6 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
                 shelves?.isEmpty() == true -> "Nessun mix trovato. Se dura, esci e rientra dall'Account."
                 else -> null
             }
-            if (loading) CircularProgressIndicator(Modifier.padding(16.dp))
             hint?.let {
                 Text(
                     it,
@@ -84,7 +87,41 @@ fun HomeScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenAccoun
                 )
             }
         }
-        if (loggedIn) shelfCarousels(shelves.orEmpty(), onOpenMix, actions.openArtist)
+        if (loggedIn) shelfCarousels(shelves.orEmpty().mixtapesBeforeAlbums(), onOpenMix, actions.openArtist)
+    }
+    }
+}
+
+// "Mixtape per te" goes just above "Album per te", wherever YouTube puts them.
+fun List<Shelf>.mixtapesBeforeAlbums(): List<Shelf> {
+    val mixtapes = indexOfFirst { it.title.startsWith("Mixtape", ignoreCase = true) }
+    val albums = indexOfFirst { it.title.startsWith("Album per te", ignoreCase = true) }
+    if (mixtapes < 0 || albums < 0 || mixtapes < albums) return this
+    return toMutableList().apply { add(albums, removeAt(mixtapes)) }
+}
+
+/** The songs heard lately, newest first (what the Home's history icon opens). */
+@Composable
+fun HistoryScreen(onBack: () -> Unit, onPlay: (Song) -> Unit) {
+    val history by History.songs.collectAsState()
+    BackHandler(onBack = onBack)
+    Surface(Modifier.fillMaxSize()) {
+        LazyColumn {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 8.dp)) {
+                    IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), "Indietro") }
+                    Text("Cronologia", style = MaterialTheme.typography.headlineSmall)
+                }
+                if (history.isEmpty()) {
+                    Text("Ancora niente: qui compaiono i brani che ascolti.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                }
+            }
+            items(history, key = { it.id }) { song ->
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SongRow(song, onClick = { onPlay(song) }, trailing = { SongMenu(song) })
+                }
+            }
+        }
     }
 }
 

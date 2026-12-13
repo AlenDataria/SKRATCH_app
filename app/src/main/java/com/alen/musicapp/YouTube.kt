@@ -1,11 +1,15 @@
 package com.alen.musicapp
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import java.util.concurrent.Executors
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
 
 data class Song(
@@ -65,15 +69,50 @@ object YouTube {
     // shortcut: YouTube's stream URLs expire after ~6 h, so a song paused that long fails to resume; add an expiry if that bites.
     private val streamUrls = ConcurrentHashMap<String, String>()
 
-    fun streamUrl(context: Context, videoId: String): String = streamUrls.getOrPut(videoId) {
-        init(context)
-        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
-            addOption("-f", "bestaudio[ext=m4a]/bestaudio")
-            addOption("--no-playlist")
-            addOption("-g")
+    // Asked straight to YouTube (~0.2 s); yt-dlp, which starts Python each time (~10-20 s on the phone), only if that fails.
+    // computeIfAbsent: a second caller for the same song (the player while it is being looked up ahead) waits for the first.
+    fun streamUrl(context: Context, videoId: String): String = streamUrls.computeIfAbsent(videoId) {
+        val start = SystemClock.elapsedRealtime()
+        val direct = try {
+            // A second try: a failed answer drops the visitor code, and the second gets a fresh one.
+            YouTubeMusic.audioUrl(videoId) ?: YouTubeMusic.audioUrl(videoId)
+        } catch (e: InterruptedIOException) {
+            throw e // the player gave up on this song (e.g. another was picked): no point asking yt-dlp
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio diretto non trovato per $videoId, si usa yt-dlp", e)
+            null
         }
-        YoutubeDL.getInstance().execute(request).out.trim().lines().first()
+        val url = direct ?: run {
+            init(context)
+            val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
+                addOption("-f", "bestaudio[ext=m4a]/bestaudio")
+                addOption("--no-playlist")
+                addOption("-g")
+            }
+            YoutubeDL.getInstance().execute(request).out.trim().lines().first()
+        }
+        Log.i(TAG, "Audio di $videoId trovato in ${SystemClock.elapsedRealtime() - start} ms" + if (direct == null) " (yt-dlp)" else "")
+        url
     }
+
+    // Lookups also start ahead, one at a time: the next songs in the queue and the first of a list just opened,
+    // so a tap or "next" finds the address ready.
+    private val prefetcher = Executors.newSingleThreadExecutor()
+    private val prefetching = ConcurrentHashMap.newKeySet<String>()
+
+    fun prefetch(context: Context, ids: List<String>) {
+        for (id in ids) {
+            if (prefetching.size >= 6) return // the queue would only fall behind what the user does
+            if (streamUrls.containsKey(id) || Downloads.fileFor(id) != null || !prefetching.add(id)) continue
+            prefetcher.execute {
+                runCatching { streamUrl(context, id) }
+                prefetching.remove(id)
+            }
+        }
+    }
+
+    // At app start, on its own thread: unpacks Python and updates yt-dlp (downloads, history, the fallback) before they're needed.
+    fun warmUp(context: Context) = Thread { runCatching { init(context) } }.start()
 
     // Saves the audio as "<title> [<id>].<ext>" in dir; onProgress gets 0..1.
     fun download(context: Context, videoId: String, dir: File, onProgress: (Float) -> Unit) {

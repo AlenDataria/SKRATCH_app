@@ -95,6 +95,13 @@ Decise l'11 dicembre 2026. L'algoritmo non lo costruiamo noi: leggiamo quello di
 - Home: dopo la prima pagina si leggono fino a 3 pagine in più (11 righe invece di 6-10).
 - Registro dell'app: `adb logcat -s MusicApp` mostra righe della Home, Scopri, "Mi piace" e cronologia mandati a YouTube.
 
+## Rifiniture del 13 dicembre
+
+- Audio dei brani chiesto direttamente a YouTube con il client "visionos" (lo stesso che usa yt-dlp, senza il JavaScript di YouTube) e un codice visitatore letto una volta da youtube.com: 0,1-0,4 s invece di ~19 s di yt-dlp sul telefono (che avvia Python a ogni chiamata). yt-dlp resta come riserva. Misurato col simulatore dei tasti: play 0,7 s, avanti 1,3 s. In più l'audio dei 2 brani successivi e dei primi di ogni lista aperta si cerca in anticipo, e yt-dlp si prepara all'avvio.
+- La riproduzione non si ferma mai: a 2 brani dalla fine della coda si aggiunge la radio dell'ultimo brano (provato: +48 brani); un brano che non si carica viene saltato (fino a 3 di fila).
+- Home: cronologia dall'icona in alto al posto della riga dei recenti; "Mixtape per te" sopra "Album per te"; si aggiorna trascinando verso il basso.
+- Cerca: gli artisti che ascolti prima, nei suggerimenti ("18" → 18K) e nei risultati (Taste.kt, con test).
+
 ## Rischi e limiti noti
 
 - **InnerTube (tappe 7-12):** come yt-dlp è un'interfaccia non ufficiale, ma qui non basta aggiornare yt-dlp: se Google la cambia, il codice va aggiustato a mano.

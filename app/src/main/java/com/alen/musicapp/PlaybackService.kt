@@ -1,7 +1,10 @@
 package com.alen.musicapp
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.common.PlaybackException
 import android.util.Log
 import java.util.concurrent.Executors
 import androidx.annotation.OptIn
@@ -29,6 +32,34 @@ import java.io.IOException
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val historyQueue = Executors.newSingleThreadExecutor()
+    private val autoplay = Executors.newSingleThreadExecutor() // its own queue: history calls can take ~40 s
+    private val main = Handler(Looper.getMainLooper())
+
+    // Like Spotify's Autoplay: playback never stops by itself. When the queue is 2 songs from its end, the radio of
+    // its last song is added (once per song); a radio's first song is that song itself, already in the queue.
+    private val extendedFrom = mutableSetOf<String>()
+
+    private fun extendIfNearEnd(player: Player) {
+        if (player.mediaItemCount == 0 || player.mediaItemCount - player.currentMediaItemIndex > 2) return
+        val last = player.getMediaItemAt(player.mediaItemCount - 1).toSong()
+        if (!extendedFrom.add(last.id)) return
+        autoplay.execute {
+            val radio = runCatching { YouTubeMusic.songs(this, MixRef.of(last)) }
+                .onFailure { Log.w(TAG, "Radio per continuare non trovata: ${last.title}", it) }.getOrNull() ?: return@execute
+            main.post {
+                val queued = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
+                val more = radio.filter { it.id !in queued }
+                if (more.isEmpty()) return@post
+                player.addMediaItems(more.map { it.toMediaItem() })
+                Log.i(TAG, "Coda allungata con ${more.size} brani dalla radio di ${last.title}")
+                // It had already ended on the last song: go on with the first song added.
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekToNextMediaItem()
+                    player.play()
+                }
+            }
+        }
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -65,7 +96,23 @@ class PlaybackService : MediaSessionService() {
 
             private fun listenedNow() = listenedMs + if (playingSince > 0) SystemClock.elapsedRealtime() - playingSince else 0
 
+            // Songs that failed to load in a row; a few skips are fine, more means no network, so it stops there.
+            private var failures = 0
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.w(TAG, "Brano non caricato, si passa al successivo", error)
+                if (!player.playWhenReady || ++failures > 3 || !player.hasNextMediaItem()) return
+                player.seekToNextMediaItem()
+                player.prepare()
+                player.play()
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) extendIfNearEnd(player)
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) failures = 0
                 if (isPlaying) playingSince = SystemClock.elapsedRealtime()
                 else {
                     listenedMs = listenedNow()
@@ -92,6 +139,10 @@ class PlaybackService : MediaSessionService() {
                 listenedMs = 0
                 playingSince = if (player.isPlaying) SystemClock.elapsedRealtime() else 0
                 mediaItem?.let { History.record(this@PlaybackService, it.toSong()) }
+                // The next two songs' audio is looked up now, so "next" doesn't wait for yt-dlp.
+                val next = player.currentMediaItemIndex + 1
+                YouTube.prefetch(this@PlaybackService, (next until minOf(next + 2, player.mediaItemCount)).map { player.getMediaItemAt(it).mediaId })
+                extendIfNearEnd(player)
             }
 
             override fun onEvents(player: Player, events: Player.Events) {

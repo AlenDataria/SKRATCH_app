@@ -92,6 +92,49 @@ object YouTubeMusic {
     fun songs(context: Context, mix: MixRef): List<Song> =
         runCatching { radio(context, mix) }.getOrDefault(emptyList()).ifEmpty { YouTube.mix(context, mix) }
 
+    // The "visionos" YouTube client (Apple's headset app) gives audio addresses without running YouTube's
+    // JavaScript, which is how yt-dlp finds them too; it wants a visitor code, read once from youtube.com.
+    // Anonymous, like all streaming: no account cookies here.
+    private const val VISIONOS_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    @Volatile private var visitor: String? = null
+
+    private fun visitorCode(): String = visitor ?: run {
+        val conn = URL("https://www.youtube.com").openConnection() as HttpURLConnection
+        conn.setRequestProperty("User-Agent", VISIONOS_UA)
+        conn.setRequestProperty("Cookie", "SOCS=CAI") // skips the EU cookie-consent page
+        val html = conn.inputStream.use { it.readBytes().decodeToString() }
+        Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.get(1) ?: error("Codice visitatore di YouTube non trovato")
+    }.also { visitor = it }
+
+    /** The direct address of a song's audio (the best m4a, as yt-dlp picks), in ~0.2 s; null if YouTube gives none. */
+    fun audioUrl(videoId: String): String? {
+        val code = visitorCode()
+        val client = JSONObject().put("clientName", "VISIONOS").put("clientVersion", "1.02").put("deviceMake", "Apple")
+            .put("deviceModel", "RealityDevice17,1").put("userAgent", VISIONOS_UA).put("osName", "visionOS")
+            .put("osVersion", "26.5.23O471").put("hl", "it").put("gl", "IT").put("visitorData", code)
+        val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
+            .put("context", JSONObject().put("client", client))
+        val conn = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("User-Agent", VISIONOS_UA)
+        conn.setRequestProperty("X-YouTube-Client-Name", "101")
+        conn.setRequestProperty("X-YouTube-Client-Version", "1.02")
+        conn.setRequestProperty("X-Goog-Visitor-Id", code)
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val json = JSONObject(conn.inputStream.use { it.readBytes().decodeToString() })
+        if (json.at("playabilityStatus", "status") != "OK") {
+            visitor = null // a stale code is read again next time
+            return null
+        }
+        val audio = (json.at("streamingData", "adaptiveFormats") as? JSONArray)?.objects().orEmpty()
+            .filter { it.optString("mimeType").startsWith("audio/") && it.has("url") }
+        val best = audio.filter { it.optString("mimeType").startsWith("audio/mp4") }.maxByOrNull { it.optInt("bitrate") }
+            ?: audio.maxByOrNull { it.optInt("bitrate") }
+        return best?.optString("url")
+    }
+
     // The account's like on YouTube Music (needs the login cookies).
     fun like(context: Context, videoId: String, liked: Boolean) {
         call(context, if (liked) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("videoId", videoId)))
