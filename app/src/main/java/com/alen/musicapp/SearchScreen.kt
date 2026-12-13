@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -60,41 +61,63 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
-/** The last searches, newest first, shown in Search while the box is empty; kept in the app's private files. */
+/** Something tapped in the search results, shown again as a recent search: a song plays, an artist or album opens. */
+class RecentPick(val song: Song?, val item: HomeItem?) {
+    val key get() = song?.id ?: item?.artist?.channelId ?: item?.ref?.listId.orEmpty()
+}
+
+/** The last things picked in Search, newest first, shown when the empty box is tapped (like Spotify); kept in the app's files. */
 object RecentSearches {
     private const val MAX = 10
-    private val _all = MutableStateFlow<List<String>>(emptyList())
-    val all: StateFlow<List<String>> = _all.asStateFlow()
+    private val _all = MutableStateFlow<List<RecentPick>>(emptyList())
+    val all: StateFlow<List<RecentPick>> = _all.asStateFlow()
     private var loaded = false
 
-    private fun file(context: Context) = File(context.filesDir, "recent_searches.json")
+    private fun file(context: Context) = File(context.filesDir, "recent_picks.json")
 
     @Synchronized
     fun load(context: Context) {
         if (loaded) return
         loaded = true
         val file = file(context)
-        if (file.exists()) _all.value = JSONArray(file.readText()).let { a -> (0 until a.length()).map { a.getString(it) } }
+        if (!file.exists()) return
+        val array = JSONArray(file.readText())
+        _all.value = (0 until array.length()).map { array.getJSONObject(it) }.map { o ->
+            o.optJSONObject("song")?.let { RecentPick(it.toSong(), null) } ?: run {
+                fun text(key: String) = if (o.has(key) && !o.isNull(key)) o.getString(key) else null
+                val title = o.getString("title")
+                val ref = MixRef(title, o.getString("list"), text("seed"), text("cover"))
+                RecentPick(null, HomeItem(ref, o.optString("subtitle"), text("artist")?.let { Artist(it, title) }))
+            }
+        }
     }
 
-    // The same search again moves to the top instead of appearing twice.
-    fun add(context: Context, query: String) = change(context) { (listOf(query) + it.filter { q -> !q.equals(query, ignoreCase = true) }).take(MAX) }
+    // The same pick again moves to the top instead of appearing twice.
+    fun add(context: Context, pick: RecentPick) = change(context) { (listOf(pick) + it.filter { p -> p.key != pick.key }).take(MAX) }
 
-    fun remove(context: Context, query: String) = change(context) { it - query }
+    fun remove(context: Context, pick: RecentPick) = change(context) { it.filter { p -> p.key != pick.key } }
 
     @Synchronized
-    private fun change(context: Context, edit: (List<String>) -> List<String>) {
+    private fun change(context: Context, edit: (List<RecentPick>) -> List<RecentPick>) {
         load(context)
         _all.value = edit(_all.value)
-        file(context).writeText(JSONArray(_all.value).toString())
+        file(context).writeText(JSONArray(_all.value.map { p ->
+            p.song?.let { JSONObject().put("song", it.toJson()) } ?: p.item!!.let { i ->
+                // put(null) leaves the key out.
+                JSONObject().put("title", i.ref.title).put("subtitle", i.subtitle).put("cover", i.ref.thumbnailUrl)
+                    .put("list", i.ref.listId).put("seed", i.ref.seedId).put("artist", i.artist?.channelId)
+            }
+        }).toString())
     }
 }
 
 /**
- * Spotify's search page: the box, suggestions while typing, YouTube Music's results (best match first),
- * and with nothing typed the mood and genre tiles to browse.
+ * Spotify's search page. While typing: the user's artists and a few text suggestions, then real results with
+ * pictures, updated as the words change. The search key shows the full results (best match first). The empty box,
+ * once tapped, shows the recent picks; untouched, the mood and genre tiles to browse.
  */
 @Composable
 fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenre: (Genre) -> Unit, modifier: Modifier = Modifier) {
@@ -103,32 +126,49 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
     val actions = LocalSongActions.current
     val focusManager = LocalFocusManager.current
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<MusicSearch?>(null) }
+    var results by remember { mutableStateOf<MusicSearch?>(null) } // after the search key
+    var live by remember { mutableStateOf<MusicSearch?>(null) } // while typing
+    var submitted by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // While typing, suggestions take the place of the results; searching hides them.
-    var typing by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RecentSearches.load(context) } }
-    // The user's artists, read again each time typing starts, so a song just heard counts.
-    val myArtists by produceState(emptyList<Pair<String, Double>>(), typing) {
+    val recent by RecentSearches.all.collectAsState()
+    // The user's artists, read again each time a search is submitted or edited, so a song just heard counts.
+    val myArtists by produceState(emptyList<Pair<String, Double>>(), submitted) {
         value = runCatching { withContext(Dispatchers.IO) { Taste.artists(context) } }.getOrDefault(value)
     }
     val taste = myArtists.associate { (name, score) -> name.lowercase() to score }
-    val recent by RecentSearches.all.collectAsState()
-    LaunchedEffect(query, typing) {
-        if (!typing || query.isBlank()) return@LaunchedEffect
-        delay(250) // a new letter within this time restarts the wait, so fast typing asks only once
-        suggestions = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.suggestions(context, query.trim()) } }.getOrDefault(suggestions)
+    // While typing, after a short pause (a new letter restarts the wait): suggestions and live results together.
+    LaunchedEffect(query, submitted) {
+        if (submitted || query.isBlank()) return@LaunchedEffect
+        delay(300)
+        val typed = query.trim()
+        launch { suggestions = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.suggestions(context, typed) } }.getOrDefault(suggestions) }
+        launch { runCatching { withContext(Dispatchers.IO) { YouTubeMusic.search(context, typed) } }.onSuccess { live = it.personalized(taste) } }
     }
     // Loaded once (the page stays alive); empty if it fails, and the page just shows no tiles.
     val genres by produceState(emptyList<Pair<String, List<Genre>>>()) {
         value = runCatching { withContext(Dispatchers.IO) { YouTubeMusic.genres(context) } }.getOrDefault(emptyList())
     }
 
+    // A result tapped: it plays or opens, and joins the recent searches.
+    fun pick(song: Song) {
+        focusManager.clearFocus()
+        RecentSearches.add(context, RecentPick(song, null))
+        onPlay(song)
+    }
+
+    fun pick(item: HomeItem) {
+        focusManager.clearFocus()
+        RecentSearches.add(context, RecentPick(null, item))
+        item.artist?.let(actions.openArtist) ?: onOpenMix(item.ref)
+    }
+
     fun search() {
         focusManager.clearFocus() // hides the keyboard
-        typing = false
+        submitted = true
         if (query.isBlank() || loading) return
         loading = true
         error = null
@@ -138,7 +178,6 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
                 if (query.isNotBlank()) { // the box may have been cleared meanwhile
                     results = found
                     YouTube.prefetch(context, listOfNotNull(found.topSong?.id) + found.songs.take(2).map { it.id })
-                    RecentSearches.add(context, query.trim())
                 }
             } catch (e: Exception) {
                 if (query.isNotBlank()) error = (e.message ?: e.toString()).take(300)
@@ -150,10 +189,11 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
 
     fun edit(text: String) {
         query = text
-        typing = true
+        submitted = false
         if (text.isBlank()) {
             suggestions = emptyList()
             results = null
+            live = null
             error = null
         }
     }
@@ -190,38 +230,30 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
         )
         when {
-            loading && query.isNotBlank() -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
-            error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
+            submitted && loading && query.isNotBlank() -> CircularProgressIndicator(Modifier.padding(16.dp).align(Alignment.CenterHorizontally))
+            submitted && error != null -> Text("Errore: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
         }
         LazyColumn {
             val r = results
             when {
-                query.isBlank() -> {
-                    if (recent.isNotEmpty()) {
-                        item { SectionTitle("Ricerche recenti") }
-                        items(recent, key = { "r-$it" }) { past ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    query = past
-                                    search()
-                                }.padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(past, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 16.dp))
-                                IconButton(onClick = { RecentSearches.remove(context, past) }) {
-                                    Icon(painterResource(R.drawable.ic_close), "Togli dalle ricerche recenti", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                query.isBlank() && focused && recent.isNotEmpty() -> {
+                    item { SectionTitle("Ricerche recenti") }
+                    items(recent, key = { "r-${it.key}" }) { p ->
+                        val remove: @Composable () -> Unit = {
+                            IconButton(onClick = { RecentSearches.remove(context, p) }) {
+                                Icon(painterResource(R.drawable.ic_close), "Togli dalle ricerche recenti", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        p.song?.let { SongRow(it, onClick = { pick(it) }, trailing = remove) }
+                        p.item?.let { ItemRow(it, trailing = remove) { pick(it) } }
                     }
-                    genreTiles(genres, onOpenGenre)
                 }
-                typing && (suggestions.isNotEmpty() || myArtistsTyped(myArtists, query).isNotEmpty()) -> {
-                    // The user's artists whose name starts like what is typed ("18" → 18K), before YouTube's suggestions.
+                query.isBlank() -> genreTiles(genres, onOpenGenre)
+                !submitted -> {
+                    // The user's artists whose name starts like what is typed ("18" → 18K).
                     items(myArtistsTyped(myArtists, query), key = { "a-$it" }) { name ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
@@ -237,8 +269,8 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
                             }
                         }
                     }
-                    // Then YouTube's, those naming one of the user's artists first.
-                    items(suggestions.sortedByDescending { s -> taste.keys.any { it in s.lowercase() } }) { suggestion ->
+                    // A few of YouTube's text suggestions, those naming one of the user's artists first.
+                    items(suggestions.sortedByDescending { s -> taste.keys.any { it in s.lowercase() } }.take(3)) { suggestion ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 query = suggestion
@@ -250,6 +282,16 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
                             Text(suggestion, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
                         }
                     }
+                    // Then the results themselves, one list like Spotify's: best match, artists, songs, albums and playlists.
+                    live?.let { l ->
+                        val artists = l.others.filter { it.artist != null }
+                        val rest = l.others.filter { it.artist == null }
+                        l.topSong?.let { song -> item { SongRow(song, onClick = { pick(song) }, trailing = { SongMenu(song) }) } }
+                        l.top?.let { top -> item { ItemRow(top) { pick(top) } } }
+                        items(artists) { a -> ItemRow(a) { pick(a) } }
+                        items(l.songs.filter { it.id != l.topSong?.id }) { song -> SongRow(song, onClick = { pick(song) }, trailing = { SongMenu(song) }) }
+                        items(rest) { a -> ItemRow(a) { pick(a) } }
+                    }
                 }
                 r != null -> {
                     if (r.topSong != null || r.top != null) {
@@ -257,32 +299,17 @@ fun SearchScreen(onPlay: (Song) -> Unit, onOpenMix: (MixRef) -> Unit, onOpenGenr
                         item {
                             val song = r.topSong
                             val top = r.top
-                            if (song != null) TopResult(song.thumbnailUrl, song.title, "Brano · ${song.artist}", round = false) {
-                                focusManager.clearFocus()
-                                onPlay(song)
-                            } else if (top != null) TopResult(top.ref.thumbnailUrl, top.ref.title, top.subtitle, round = top.artist != null) {
-                                focusManager.clearFocus()
-                                top.artist?.let(actions.openArtist) ?: onOpenMix(top.ref)
-                            }
+                            if (song != null) TopResult(song.thumbnailUrl, song.title, "Brano · ${song.artist}", round = false) { pick(song) }
+                            else if (top != null) TopResult(top.ref.thumbnailUrl, top.ref.title, top.subtitle, round = top.artist != null) { pick(top) }
                         }
                     }
                     if (r.songs.isNotEmpty()) {
                         item { SectionTitle("Brani") }
-                        items(r.songs, key = { "s-${it.id}" }) { song ->
-                            SongRow(song, onClick = {
-                                focusManager.clearFocus()
-                                onPlay(song)
-                            }, trailing = { SongMenu(song) })
-                        }
+                        items(r.songs, key = { "s-${it.id}" }) { song -> SongRow(song, onClick = { pick(song) }, trailing = { SongMenu(song) }) }
                     }
                     if (r.others.isNotEmpty()) {
                         item { SectionTitle("Artisti, album e playlist") }
-                        items(r.others) { item ->
-                            ItemRow(item) {
-                                focusManager.clearFocus()
-                                item.artist?.let(actions.openArtist) ?: onOpenMix(item.ref)
-                            }
-                        }
+                        items(r.others) { item -> ItemRow(item) { pick(item) } }
                     }
                 }
             }
@@ -315,13 +342,14 @@ private fun TopResult(picture: String?, title: String, subtitle: String, round: 
 
 // An artist, album or playlist in a list; artists have a round picture.
 @Composable
-private fun ItemRow(item: HomeItem, onClick: () -> Unit) {
+private fun ItemRow(item: HomeItem, trailing: @Composable () -> Unit = {}, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         RemoteImage(listOfNotNull(item.ref.thumbnailUrl), Modifier.size(48.dp).clip(if (item.artist != null) CircleShape else RoundedCornerShape(4.dp)))
-        Column(Modifier.padding(start = 12.dp)) {
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(item.ref.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        trailing()
     }
 }
 
