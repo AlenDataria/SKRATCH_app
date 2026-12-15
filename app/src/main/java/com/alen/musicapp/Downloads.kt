@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -137,6 +138,19 @@ object Downloads {
     private fun forget(context: Context, song: Song) {
         _songs.update { list -> list.filter { it.id != song.id } }
         save(context)
+    }
+
+    /** Opens Android's share panel (WhatsApp, mail…) with the songs' audio files. */
+    fun share(context: Context, songs: List<Song>) {
+        val uris = songs.mapNotNull { s -> fileFor(s.id)?.let { mediaUri(context, it) } }
+        if (uris.isEmpty()) {
+            Toast.makeText(context, "File non trovato sul telefono", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        send.setType("audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun mediaUri(context: Context, file: File): Uri? = context.contentResolver.query(

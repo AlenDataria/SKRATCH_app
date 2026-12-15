@@ -102,6 +102,11 @@ Decise l'11 dicembre 2026. L'algoritmo non lo costruiamo noi: leggiamo quello di
 - Home: cronologia dall'icona in alto al posto della riga dei recenti; "Mixtape per te" sopra "Album per te"; si aggiorna trascinando verso il basso.
 - Cerca: gli artisti che ascolti prima, nei suggerimenti ("18" → 18K) e nei risultati (Taste.kt, con test).
 
+## Rifiniture del 15 dicembre
+
+- Copertina delle playlist: la prima cover riempie tutto il quadrato, le altre sono sparse sopra; niente più grigio.
+- "Condividi" nel menu ⋮ dei brani scaricati (anche più d'uno): apre il pannello di Android con WhatsApp, Gmail ecc. e allega i file audio.
+
 ## Rischi e limiti noti
 
 - **InnerTube (tappe 7-12):** come yt-dlp è un'interfaccia non ufficiale, ma qui non basta aggiornare yt-dlp: se Google la cambia, il codice va aggiustato a mano.

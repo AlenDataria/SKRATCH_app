@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import kotlin.random.Random
 import androidx.compose.ui.graphics.Brush
@@ -160,6 +161,7 @@ fun SongsMenu(songs: List<Song>, extra: List<MenuEntry> = emptyList(), onDone: (
                     Entry("Vai all'artista") { actions.openArtist(Artist(id, songs[0].artist)); onDone() }
                 }
                 if (onPhone.size < songs.size) Entry("Scarica") { Downloads.enqueue(context, songs); onDone() }
+                if (onPhone.isNotEmpty()) Entry("Condividi") { Downloads.share(context, onPhone); onDone() }
                 if (onPhone.isNotEmpty()) Entry("Elimina download") { confirmDelete = true }
                 extra.forEach { e -> Entry(e.label) { e.onClick(songs); onDone() } }
             }
@@ -264,8 +266,8 @@ fun PlaylistRow(playlist: Playlist, onClick: () -> Unit) {
 }
 
 /**
- * Up to 5 of the playlist's covers scattered at random, like photos thrown on a table: different sizes, places
- * and tilts. Random from the playlist's id, so each playlist keeps its own layout; an empty one shows a music icon.
+ * Up to 5 of the playlist's covers scattered at random, like photos thrown on a table: the first fills the whole
+ * square, the others lie on it with different sizes, places and tilts. Random from the playlist's id, so each playlist keeps its own layout; an empty one shows a music icon.
  */
 @Composable
 private fun PlaylistCover(playlist: Playlist, modifier: Modifier) {
@@ -277,8 +279,13 @@ private fun PlaylistCover(playlist: Playlist, modifier: Modifier) {
         }
         val random = Random(playlist.id.hashCode())
         covers.forEachIndexed { i, url ->
-            // The first is big, to fill the background; the others smaller, on top of it.
-            val size = if (i == 0) 0.75f + random.nextFloat() * 0.15f else 0.38f + random.nextFloat() * 0.22f
+            val tilt = random.nextFloat() * 30f - 15f
+            if (i == 0) {
+                // Fills the whole square: 1.25 is enough to keep the corners covered at 15° of tilt.
+                RemoteImage(listOf(url), Modifier.fillMaxSize().scale(1.25f).rotate(tilt))
+                return@forEachIndexed
+            }
+            val size = 0.38f + random.nextFloat() * 0.22f
             val side = maxWidth * size
             RemoteImage(
                 listOf(url),
@@ -286,7 +293,7 @@ private fun PlaylistCover(playlist: Playlist, modifier: Modifier) {
                     .align(Alignment.TopStart)
                     .offset(maxWidth * ((1 - size) * random.nextFloat()), maxHeight * ((1 - size) * random.nextFloat()))
                     .size(side)
-                    .rotate(random.nextFloat() * 30f - 15f)
+                    .rotate(tilt)
                     .shadow(4.dp, RoundedCornerShape(2.dp))
                     .clip(RoundedCornerShape(2.dp)),
             )
